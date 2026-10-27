@@ -12,8 +12,6 @@ export const routeToPath = (route: string, isSuperAdmin: boolean): string => {
         return '/users';
       case 'admin-roles':
         return '/roles';
-      case 'admin-features':
-        return '/features';
       case 'admin-call-config':
         return '/settings';
       case 'admin-audit':
@@ -22,9 +20,6 @@ export const routeToPath = (route: string, isSuperAdmin: boolean): string => {
         return '/security';
       case 'admin-documents':
         return '/documents';
-      case 'admin-converted-customers':
-      case 'converted-customers':
-        return '/converted-customers';
       case 'admin-tickets':
         return '/tickets';
       case 'admin-system':
@@ -76,8 +71,6 @@ export const pathToRoute = (pathname: string, isSuperAdmin: boolean): string => 
         return 'admin-users';
       case '/roles':
         return 'admin-roles';
-      case '/features':
-        return 'admin-features';
       case '/settings':
       case '/call-config':
         return 'admin-call-config';
@@ -87,8 +80,6 @@ export const pathToRoute = (pathname: string, isSuperAdmin: boolean): string => 
         return 'admin-audit';
       case '/security':
         return 'admin-security';
-      case '/converted-customers':
-        return 'admin-converted-customers';
       case '/tickets':
         return 'admin-tickets';
       case '/system-health':
@@ -187,7 +178,6 @@ import { PlatformDashboardPage } from './pages/Admin/Dashboard/PlatformDashboard
 import { CompaniesPage } from './pages/Admin/Companies/CompaniesPage';
 import { PlatformUsersPage } from './pages/Admin/Users/PlatformUsersPage';
 import { PlatformRolesPage } from './pages/Admin/Roles/PlatformRolesPage';
-import { PlatformFeaturesPage } from './pages/Admin/Features/PlatformFeaturesPage';
 import { PlatformCallConfigPage } from './pages/Admin/CallConfig/PlatformCallConfigPage';
 import { PlatformDocumentsPage } from './pages/Admin/Documents/PlatformDocumentsPage';
 import { PlatformAuditPage } from './pages/Admin/Audit/PlatformAuditPage';
@@ -731,8 +721,6 @@ export const App: React.FC = () => {
             <PlatformUsersPage />
           ) : currentRoute === 'admin-roles' ? (
             <PlatformRolesPage />
-          ) : currentRoute === 'admin-features' ? (
-            <PlatformFeaturesPage />
           ) : currentRoute === 'admin-call-config' ? (
             <PlatformCallConfigPage />
           ) : currentRoute === 'admin-documents' ? (
@@ -741,8 +729,6 @@ export const App: React.FC = () => {
             <PlatformAuditPage />
           ) : currentRoute === 'admin-tickets' ? (
             <PlatformTicketsPage />
-          ) : currentRoute === 'admin-converted-customers' || currentRoute === 'converted-customers' ? (
-            <ConvertedCustomersPage onNavigate={navigate} />
           ) : currentRoute === 'admin-leads' ? (
             <PlatformLeadsPage onNavigate={navigate} />
           ) : currentRoute === 'admin-system' ? (
