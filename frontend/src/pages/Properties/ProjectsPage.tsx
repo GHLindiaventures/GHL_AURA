@@ -8,6 +8,7 @@ import { comparePlotNumbers } from '../../utils/plotUtils';
 import { jaminApiService } from '../../services/jaminApiService';
 import { storageService } from '../../services/storageService';
 import { LegalDocumentsManager } from '../../components/jamin/LegalDocumentsManager';
+import { ProjectPlotSetupModal } from '../../components/jamin/ProjectPlotSetupModal';
 import { PROJECT_DOC_CATEGORIES, PROJECT_DOC_ENTITY, REQUIRED_PROJECT_DOC_CATEGORIES } from '../../services/documentPackService';
 import './ProjectsPage.css';
 
@@ -35,6 +36,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
   const [activeDropdownId, setActiveDropdownId] = useState<number | string | null>(null);
   // Project legal documents (DTCP, RERA, parent deed, EC, patta…) shared with buyers during a plot hold
   const [legalDocsProject, setLegalDocsProject] = useState<any | null>(null);
+  const [plotSetupProject, setPlotSetupProject] = useState<any | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const editFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -552,6 +554,16 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                     >
                       <FileText size={14} /> Legal Docs
                     </button>
+                    {canManageProjects && (
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setPlotSetupProject(proj)}
+                        title="Create the plot grid and mark each plot on the layout drawing"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                      >
+                        <MapLayoutIcon size={14} /> Plots &amp; Layout
+                      </button>
+                    )}
                     <button
                       className="btn btn-primary btn-sm"
                       onClick={() => {
@@ -970,6 +982,13 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
           />
         )}
       </Modal>
+
+      <ProjectPlotSetupModal
+        isOpen={!!plotSetupProject}
+        onClose={() => setPlotSetupProject(null)}
+        project={plotSetupProject}
+        onChanged={loadProjects}
+      />
 
       <BlueprintViewerModal
         isOpen={!!viewingBlueprintProject}

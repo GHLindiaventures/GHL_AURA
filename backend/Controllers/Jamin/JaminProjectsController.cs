@@ -222,6 +222,32 @@ public class JaminProjectsController : JaminTenantControllerBase
         return result.Success ? Ok(result) : NotFound(result);
     }
 
+    /// <summary>Create / update many plots at once from a pasted or uploaded list (the project's plot grid).</summary>
+    [HttpPost("{id:int}/plots/bulk")]
+    [Authorize(Roles = "company_admin,super_admin")]
+    public async Task<IActionResult> BulkImportPlots(int id, [FromBody] BulkPlotsRequestDto dto, CancellationToken ct)
+    {
+        var project = await _db.JaminProjects.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == JaminCompanyId, ct);
+        if (project == null) return NotFound(ApiResponse<BulkPlotsResultDto>.FailureResult("Project not found."));
+        if (dto.Plots == null || dto.Plots.Count == 0)
+            return BadRequest(ApiResponse<BulkPlotsResultDto>.FailureResult("The plot list is empty."));
+        var result = await backend.Services.Implementations.Jamin.JaminPlotImport.ImportAsync(_db, project, dto, ct);
+        if (result.Created + result.Updated == 0 && result.Messages.Count > 0)
+            return BadRequest(ApiResponse<BulkPlotsResultDto>.FailureResult(result.Messages[0], result));
+        return Ok(ApiResponse<BulkPlotsResultDto>.SuccessResult(result, $"{result.Created} plot(s) created, {result.Updated} updated."));
+    }
+
+    /// <summary>Save where each plot sits on the layout drawing (fractions of the image).</summary>
+    [HttpPut("{id:int}/layout-positions")]
+    [Authorize(Roles = "company_admin,super_admin")]
+    public async Task<IActionResult> SaveLayoutPositions(int id, [FromBody] SaveLayoutPositionsDto dto, CancellationToken ct)
+    {
+        var project = await _db.JaminProjects.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == JaminCompanyId, ct);
+        if (project == null) return NotFound(ApiResponse<SaveLayoutPositionsResultDto>.FailureResult("Project not found."));
+        var result = await backend.Services.Implementations.Jamin.JaminPlotImport.SavePositionsAsync(_db, project, dto, ct);
+        return Ok(ApiResponse<SaveLayoutPositionsResultDto>.SuccessResult(result, $"{result.Saved} plot position(s) saved."));
+    }
+
     private IQueryable<JaminProjectResponseDto> ProjectQuery(int companyId) => _db.JaminProjects.AsNoTracking()
         .Where(p => p.CompanyId == companyId)
         .Select(p => new JaminProjectResponseDto

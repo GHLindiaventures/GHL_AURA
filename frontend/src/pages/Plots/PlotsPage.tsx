@@ -496,7 +496,8 @@ export const PlotsPage: React.FC = () => {
 
   const currentProjectObj = projects.find(p => String(p.id) === String(currentProjectId)) || projects[0];
   // The approved layout drawing (set by the layout sync) wins over the marketing image.
-  const projectLayoutUrl: string = (currentProjectObj?.layoutImageUrl || '').trim();
+  // New projects have no pre-loaded drawing: fall back to the blueprint uploaded with the project.
+  const projectLayoutUrl: string = (currentProjectObj?.layoutImageUrl || currentProjectObj?.imageUrl || '').trim();
   const hasMasterLayout = Boolean(projectLayoutUrl || (currentProjectObj?.imageUrl && currentProjectObj.imageUrl.trim() !== ''));
   const [layoutPlot, setLayoutPlot] = useState<LayoutPlot | null>(null);
   const [mapPlotLabel, setMapPlotLabel] = useState<string | null>(null); // plot being looked at (null = map closed)
