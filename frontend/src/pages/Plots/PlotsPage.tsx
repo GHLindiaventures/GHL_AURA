@@ -112,7 +112,9 @@ export const PlotsPage: React.FC = () => {
 
   // Active unconverted leads ONLY (leads who are already converted are customers and excluded here)
   const availableLeadsList = useMemo(() => {
-    return leadsList.filter(l => (l.status || '').toLowerCase() !== 'converted');
+    // Leads who can still be held for / booked: not converted, and not junk / not interested.
+    const closed = new Set(['converted', 'junk', 'not interested', 'wrong number']);
+    return leadsList.filter(l => !closed.has((l.status || '').trim().toLowerCase()));
   }, [leadsList]);
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [selectedLeadId, setSelectedLeadId] = useState('');
@@ -505,7 +507,8 @@ export const PlotsPage: React.FC = () => {
     try {
       const [custs, lds] = await Promise.all([
         getCustomers(tenant?.id).catch(() => []),
-        getLeads(tenant?.id).catch(() => storageService.getLeads(tenant?.id) || []),
+        // status=all: the default list hides leads in "Follow-up Required", which is exactly where a lead sits before a hold.
+        jaminApiService.getLeads(true).catch(() => storageService.getLeads(tenant?.id) || []),
       ]);
       setCustomersList(custs || []);
       setLeadsList(lds || []);
