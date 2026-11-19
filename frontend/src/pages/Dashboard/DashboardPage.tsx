@@ -753,7 +753,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
             </div>
 
             <div className="dashboard-followups-list">
-              {scopedFollowups.slice(0, 4).map(f => (
+              {pendingFollowups.slice(0, 4).map(f => (
                 <div key={f.id} className="dashboard-followup-item">
                   <div>
                     <div className="dashboard-followup-contact">
@@ -778,7 +778,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
                   )}
                 </div>
               ))}
-              {scopedFollowups.length === 0 && (
+              {pendingFollowups.length === 0 && (
                 <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>
                   No pending follow-ups scheduled
                 </div>
