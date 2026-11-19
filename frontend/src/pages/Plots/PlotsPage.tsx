@@ -60,7 +60,13 @@ export const PlotsPage: React.FC = () => {
   const { tenant, user } = useAuth();
   const [plots, setPlots] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
-  const [selectedProject, setSelectedProject] = useState<string>('');
+  // Coming from the Projects page (Plot Grid): open on that project.
+  const [selectedProject, setSelectedProject] = useState<string>(() => {
+    try { return sessionStorage.getItem('plots_open_project') || ''; } catch { return ''; }
+  });
+  useEffect(() => {
+    try { sessionStorage.removeItem('plots_open_project'); } catch { /* ignore */ }
+  }, []);
   const [selectedPlot, setSelectedPlot] = useState<any | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [isMasterLayoutModalOpen, setIsMasterLayoutModalOpen] = useState(false);

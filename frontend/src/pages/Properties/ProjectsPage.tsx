@@ -554,7 +554,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                     </button>
                     <button
                       className="btn btn-primary btn-sm"
-                      onClick={() => onNavigate('plots')}
+                      onClick={() => {
+                        // Open Plot Inventory on THIS project (not the first one in the list).
+                        try { sessionStorage.setItem('plots_open_project', String(proj.id)); } catch { /* ignore */ }
+                        onNavigate('plots');
+                      }}
                       style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                     >
                       <Grid size={14} /> Plot Grid
