@@ -39,6 +39,8 @@ import { FEATURES } from '../../constants/features';
 import { IrmDashboardView } from './components/IrmDashboardView';
 import { formatSmartScheduleDate } from '../../utils/dateUtils';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
+import { isJaminTenant } from '../../utils/tenantRoles';
+import { jaminApiService } from '../../services/jaminApiService';
 import './DashboardPage.css';
 
 const getStoredPlots = (): Plot[] => {
@@ -88,6 +90,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
       setOpportunities(opp);
     } catch (err) {
       console.error('[Dashboard] Failed to load dashboard data', err);
+    }
+    // Jamin: the plot cards must reflect the real inventory (holds included), not a stale browser copy.
+    if (isJaminTenant(tenant, user)) {
+      try {
+        const live = await jaminApiService.getPlots();
+        setPlots(live as unknown as Plot[]);
+        return;
+      } catch (err) {
+        console.warn('[Dashboard] getPlots failed', err);
+      }
     }
     setPlots(getStoredPlots());
   };
