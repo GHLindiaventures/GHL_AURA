@@ -27,6 +27,7 @@ import { PERMISSIONS } from '../../../constants/permissions';
 import { isMockMode } from '../../../config/environment';
 import { getAuthHeaders } from '../../../utils/authHeaders';
 import { apiUrl } from '../../../utils/apiUrl';
+import { fetchLiveKycForDeal } from '../helpers/fetchLiveKyc';
 import { EXTERNAL_VERIFICATION_LINKS } from '../../../constants/externalLinks';
 import { maskAadhaar, maskAccount } from '../../../utils/kycValidators';
 import { openDocumentPreview } from '../../../utils/documentPreview';
@@ -529,33 +530,8 @@ export const KycVerifyModal: React.FC<KycVerifyModalProps> = ({
       return;
     }
     const fetchLiveKyc = async () => {
-      try {
-        const kycId = (deal as any).kycId || (deal as any).kycRecordId || (deal as any).customerId;
-        if (kycId) {
-          const res = await fetch(apiUrl(`/irm/kyc/${kycId}`), { headers: getAuthHeaders() });
-          if (res.ok) {
-            const json = await res.json();
-            if (json.success && json.data) {
-              setLiveKycData(json.data);
-              return;
-            }
-          }
-        }
-        if (deal.email) {
-          const res = await fetch(apiUrl(`/irm/kyc/by-email?email=${encodeURIComponent(deal.email)}`), {
-            headers: getAuthHeaders(),
-          });
-          if (res.ok) {
-            const json = await res.json();
-            if (json.success && json.data) {
-              setLiveKycData(json.data);
-              return;
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('[KycVerifyModal] Could not fetch live kyc record:', err);
-      }
+      const data = await fetchLiveKycForDeal(deal);
+      if (data) setLiveKycData(data);
     };
     fetchLiveKyc();
   }, [isOpen, deal]);
@@ -743,7 +719,8 @@ export const KycVerifyModal: React.FC<KycVerifyModalProps> = ({
   );
   const canSave = allMarked && (!anyWrong || !wrongReasonMissing);
 
-  const resolvedKycId = (deal as any).kycId || (deal as any).kycRecordId || liveKycData?.id || deal.id;
+  // The KYC record that was actually loaded comes first. The deal id is NOT a KYC id, so it is never used as one.
+  const resolvedKycId = liveKycData?.id || (deal as any).kycId || (deal as any).kycRecordId;
 
   const patchDraft = useCallback(async () => {
     persistDraftLocally(deal.id, sections);
@@ -863,6 +840,9 @@ export const KycVerifyModal: React.FC<KycVerifyModalProps> = ({
         }
       }
 
+      if (!isMockMode() && !resolvedKycId) {
+        throw new Error('No KYC record was found for this investor, so nothing could be saved. Submit the KYC (assisted or by link) first.');
+      }
       if (!isMockMode() && resolvedKycId && (/^\d+$/.test(String(resolvedKycId)) || typeof resolvedKycId === 'number')) {
         const res = await fetch(apiUrl(`/irm/kyc/${resolvedKycId}/details`), {
           method: 'PATCH',

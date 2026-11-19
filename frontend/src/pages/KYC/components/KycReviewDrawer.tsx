@@ -25,6 +25,7 @@ import { normalizeLegacyKycStatus } from '../../../services/kycService';
 import { saveDeal } from '../../../services/ghlApiService';
 import { getAuthHeaders } from '../../../utils/authHeaders';
 import { apiUrl } from '../../../utils/apiUrl';
+import { fetchLiveKycForDeal } from '../helpers/fetchLiveKyc';
 import { EXTERNAL_VERIFICATION_LINKS } from '../../../constants/externalLinks';
 import { maskAadhaar as maskAadhaarUtil, maskAccount as maskAccountUtil } from '../../../utils/kycValidators';
 import { openDocumentPreview } from '../../../utils/documentPreview';
@@ -91,37 +92,8 @@ export const KycReviewDrawer: React.FC<KycReviewDrawerProps> = ({
     const fetchLiveKyc = async () => {
       setLoadingKyc(true);
       try {
-        // 1. Stable direct KYC record ID or investor/customer ID
-        const kycId = (deal as any).kycId || (deal as any).kycRecordId || (deal as any).customerId;
-        if (kycId) {
-          const res = await fetch(apiUrl(`/irm/kyc/${kycId}`), {
-            headers: getAuthHeaders(),
-          });
-          if (res.ok) {
-            const json = await res.json();
-            if (json.success && json.data) {
-              setLiveKyc(json.data);
-              return;
-            }
-          }
-        }
-
-        // 2. Fallback to email match
-        const email = deal.email;
-        if (email) {
-          const res = await fetch(apiUrl(`/irm/kyc/by-email?email=${encodeURIComponent(email)}`), {
-            headers: getAuthHeaders(),
-          });
-          if (res.ok) {
-            const json = await res.json();
-            if (json.success && json.data) {
-              setLiveKyc(json.data);
-              return;
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('Could not fetch live KYC from backend:', err);
+        const data = await fetchLiveKycForDeal(deal);
+        if (data) setLiveKyc(data);
       } finally {
         setLoadingKyc(false);
       }
