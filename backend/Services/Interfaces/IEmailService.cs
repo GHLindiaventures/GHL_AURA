@@ -45,4 +45,15 @@ public interface IEmailService
         string subject,
         string htmlBody,
         CancellationToken ct = default);
+
+    /// <summary>HTML email with file attachments (for example a legal document pack).</summary>
+    Task<bool> SendEmailWithAttachmentsAsync(
+        string toEmail,
+        string subject,
+        string htmlBody,
+        IReadOnlyList<EmailAttachment> attachments,
+        CancellationToken ct = default);
 }
+
+/// <summary>A file to attach to an outgoing email.</summary>
+public record EmailAttachment(string FileName, byte[] Content, string ContentType);

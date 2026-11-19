@@ -125,6 +125,7 @@ export const PlotsPage: React.FC = () => {
   const [holdPaymentRef, setHoldPaymentRef] = useState('');
   const [holdNotes, setHoldNotes] = useState('');
   const [holdError, setHoldError] = useState('');
+  const [emailDocsOnConfirm, setEmailDocsOnConfirm] = useState(true);
   const [isExtendOpen, setIsExtendOpen] = useState(false);
   const [isVerifyOpen, setIsVerifyOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -596,10 +597,37 @@ export const PlotsPage: React.FC = () => {
         notes: holdNotes.trim() || undefined,
       });
       if (result.success) {
+        const heldPlotId = selectedPlot.id;
+        const holdLeadEmail = ((holdSourceType === 'lead' && selectedLeadId
+          ? leadsList.find((l: any) => String(l.id) === String(selectedLeadId))
+          : null) as any)?.email || '';
+        const sendDocs = emailDocsOnConfirm && !!holdLeadEmail;
+        const holdLeadId = holdSourceType === 'lead' && selectedLeadId ? selectedLeadId : null;
+        const holdName = holdCustomer.trim();
+        const holdPhoneNo = holdPhone.trim();
         setIsHoldModalOpen(false);
         setSelectedPlot(null);
         await loadData(selectedProject);
         toast.success(`Plot placed on hold until ${fmtDateTime(when.toISOString())}.`);
+        if (emailDocsOnConfirm && !holdLeadEmail) {
+          toast.error('The lead has no email address, so the documents were not emailed.');
+        }
+        if (sendDocs) {
+          // The documents themselves (not a link) go to the lead's email once the hold is confirmed.
+          try {
+            const sent = await documentPackService.sendDocumentsByEmail({
+              plotId: Number(heldPlotId),
+              leadId: holdLeadId ? Number(holdLeadId) : undefined,
+              recipientName: holdName,
+              recipientPhone: holdPhoneNo,
+              recipientEmail: holdLeadEmail,
+              includeCostSheet: true,
+            });
+            toast.success(`Emailed ${sent.attachedCount} document${sent.attachedCount === 1 ? '' : 's'} to ${sent.sentTo}.`);
+          } catch (err: any) {
+            toast.error(`Hold placed, but the documents were not emailed: ${err?.message || 'unknown error'}`);
+          }
+        }
       } else {
         setHoldError(result.message || 'Failed to place plot on hold.');
       }
@@ -1803,7 +1831,8 @@ export const PlotsPage: React.FC = () => {
               recipientEmail={
                 (leadsList.find((l: any) => String(l.id) === String(selectedLeadId)) as any)?.email || ''
               }
-              holdExpiry={holdExpiry}
+              emailOnConfirm={emailDocsOnConfirm}
+              onEmailOnConfirmChange={setEmailDocsOnConfirm}
             />
           )}
 

@@ -313,10 +313,18 @@ public class EmailService : IEmailService
         return await SendEmailAsync(recipientEmail, subject, body, ct);
     }
 
-    public async Task<bool> SendEmailAsync(
+    public Task<bool> SendEmailAsync(
         string toEmail,
         string subject,
         string htmlBody,
+        CancellationToken ct = default)
+        => SendEmailWithAttachmentsAsync(toEmail, subject, htmlBody, Array.Empty<EmailAttachment>(), ct);
+
+    public async Task<bool> SendEmailWithAttachmentsAsync(
+        string toEmail,
+        string subject,
+        string htmlBody,
+        IReadOnlyList<EmailAttachment> attachments,
         CancellationToken ct = default)
     {
         LastError = null;
@@ -388,7 +396,7 @@ public class EmailService : IEmailService
                 UseDefaultCredentials = false,
                 Credentials = new NetworkCredential(effectiveUsername, effectivePassword),
                 DeliveryMethod = SmtpDeliveryMethod.Network,
-                Timeout = 15000 // 15 seconds
+                Timeout = attachments.Count > 0 ? 120000 : 15000 // attachments need longer to upload
             };
 
             using var mail = new MailMessage
@@ -400,6 +408,8 @@ public class EmailService : IEmailService
             };
 
             mail.To.Add(recipientAddr);
+            foreach (var a in attachments)
+                mail.Attachments.Add(new Attachment(new MemoryStream(a.Content), a.FileName, string.IsNullOrWhiteSpace(a.ContentType) ? "application/octet-stream" : a.ContentType));
 
             _logger.LogInformation("Dispatching real-time email via {Host}:{Port} as {Sender} to {Recipient}...", cfg.Host, cfg.Port, fromAddr.Address, recipientAddr.Address);
             await client.SendMailAsync(mail, ct);

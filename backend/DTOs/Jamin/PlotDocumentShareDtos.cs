@@ -95,3 +95,26 @@ public class PublicDocumentPackDto
     public PublicCostSheetDto? CostSheet { get; set; }
     public List<PackDocumentDto> Documents { get; set; } = new();
 }
+
+/// <summary>Email the uploaded documents themselves (as attachments) to the buyer.</summary>
+public class SendDocumentsEmailDto
+{
+    public int PlotId { get; set; }
+    public int? LeadId { get; set; }
+    public int? CustomerId { get; set; }
+    public string RecipientName { get; set; } = string.Empty;
+    public string? RecipientPhone { get; set; }
+    public string RecipientEmail { get; set; } = string.Empty;
+    /// <summary>Documents to attach. Empty = every document uploaded for the plot's project and the plot.</summary>
+    public List<int> DocumentIds { get; set; } = new();
+    public bool IncludeCostSheet { get; set; } = true;
+    public string? Message { get; set; }
+}
+
+public class SendDocumentsEmailResultDto
+{
+    public int AttachedCount { get; set; }
+    public List<string> AttachedNames { get; set; } = new();
+    public List<string> SkippedNames { get; set; } = new();
+    public string SentTo { get; set; } = string.Empty;
+}

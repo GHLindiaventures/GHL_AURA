@@ -122,6 +122,33 @@ export const ShareDocumentsModal: React.FC<ShareDocumentsModalProps> = ({ isOpen
     const exp = expiresAt ? new Date(expiresAt) : null;
     if (!exp || Number.isNaN(exp.getTime()) || exp.getTime() <= Date.now() + 5 * 60000) { setError('Link expiry must be in the future.'); return; }
 
+    // Email sends the documents themselves, as attachments, from the server (not a link).
+    if (channel === 'email') {
+      setSubmitting('email');
+      try {
+        const sent = await documentPackService.sendDocumentsByEmail({
+          plotId: Number(target.plotId),
+          leadId: target.leadId ? Number(target.leadId) : undefined,
+          customerId: target.customerId ? Number(target.customerId) : undefined,
+          recipientName: name.trim(),
+          recipientPhone: phone.trim(),
+          recipientEmail: email.trim(),
+          documentIds: Array.from(selectedIds),
+          includeCostSheet,
+          message: note.trim() || undefined,
+        });
+        setError(null);
+        alert(`Emailed ${sent.attachedCount} document${sent.attachedCount === 1 ? '' : 's'} to ${sent.sentTo}.${sent.skippedNames.length ? `\nNot attached: ${sent.skippedNames.join(', ')}` : ''}`);
+        onShared?.({} as PlotDocumentShare);
+        onClose();
+      } catch (err: any) {
+        setError(err?.message || 'Could not email the documents.');
+      } finally {
+        setSubmitting(null);
+      }
+      return;
+    }
+
     // Open the WhatsApp tab synchronously (inside the click) so pop-up blockers allow it.
     const waWindow = channel === 'whatsapp' ? window.open('about:blank', '_blank') : null;
 
@@ -145,9 +172,6 @@ export const ShareDocumentsModal: React.FC<ShareDocumentsModalProps> = ({ isOpen
       if (channel === 'whatsapp') {
         const url = `https://wa.me/${toWhatsAppNumber(phone)}?text=${encodeURIComponent(text)}`;
         if (waWindow) waWindow.location.href = url; else window.open(url, '_blank');
-      } else if (channel === 'email') {
-        const subject = `Legal documents — ${target.plotNumber}${target.projectName ? `, ${target.projectName}` : ''}`;
-        window.location.href = `mailto:${encodeURIComponent(email.trim())}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
       } else {
         try { await navigator.clipboard.writeText(link); setCopied(true); } catch { /* clipboard blocked — link is shown below */ }
       }
