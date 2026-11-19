@@ -564,13 +564,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
                     <MapPin size={18} />
                   </div>
                 </div>
-                <div className="dashboard-kpi-value">
-                  {plots.filter((p: Plot) => p.status === 'Available').length}{' '}
-                  <span className="dashboard-kpi-plots-total">/ {plots.length}</span>
-                </div>
-                <div className="dashboard-kpi-plots-stat">
-                  {plots.filter((p: Plot) => p.status === 'Hold').length} currently on Hold{isJamin && holdValue > 0 ? ` · ${formatCurrency(holdValue)} held` : ''}
-                </div>
+                {isJamin ? (
+                  <>
+                    {/* Jamin: only what is on hold - the number of plots and their value */}
+                    <div className="dashboard-kpi-value">{holdPlots.length}</div>
+                    <div className="dashboard-kpi-plots-stat">
+                      {holdPlots.length === 1 ? 'plot' : 'plots'} currently on Hold{holdValue > 0 ? ` · ${formatCurrency(holdValue)} held` : ''}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="dashboard-kpi-value">
+                      {plots.filter((p: Plot) => p.status === 'Available').length}{' '}
+                      <span className="dashboard-kpi-plots-total">/ {plots.length}</span>
+                    </div>
+                    <div className="dashboard-kpi-plots-stat">
+                      {plots.filter((p: Plot) => p.status === 'Hold').length} currently on Hold
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
