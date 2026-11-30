@@ -91,3 +91,6 @@ backend/wwwroot/uploads/*
 # Archives & Docs
 *.zip
 GHL details/
+
+# Local credential notes (never commit)
+twlio secret

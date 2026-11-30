@@ -22,6 +22,8 @@ public static class ServiceExtensions
         // 1. Database Context
         services.AddMemoryCache();
         services.AddHttpClient("TwilioRecordings");
+        services.AddHttpClient("TwilioApi", c => c.Timeout = TimeSpan.FromSeconds(20));
+        services.AddScoped<backend.Services.Implementations.ITwilioMessagingService, backend.Services.Implementations.TwilioMessagingService>();
 
         var connectionString = configuration.GetConnectionString("DefaultConnection");
         if (string.IsNullOrWhiteSpace(connectionString))

@@ -34,6 +34,12 @@ public class TwilioSettings
     /// <summary>Auth Token used only for server-side webhook signature validation. Never sent to browser.</summary>
     public string AuthToken { get; set; } = string.Empty;
 
+    /// <summary>SMS sender number (E.164). Defaults to <see cref="CallerNumber"/>.</summary>
+    public string SmsFrom { get; set; } = string.Empty;
+
+    /// <summary>WhatsApp sender (E.164, with or without the whatsapp: prefix). Empty = Twilio's shared sandbox number.</summary>
+    public string WhatsAppFrom { get; set; } = string.Empty;
+
     /// <summary>Lifetime in seconds for each access token (default 3600 = 1 hour).</summary>
     public int TokenTtlSeconds { get; set; } = 3600;
 
