@@ -612,7 +612,8 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
         getCompanyIrms(tenant?.id).catch(() => []),
         leadsPromise,
       ]);
-      const localFus = storageService.getFollowups(tenant?.id) || [];
+      // Live mode: the server is the source of truth. Browser-cached follow-ups can be stale and wrongly hide leads.
+      const localFus = apiClient.isMockMode() ? (storageService.getFollowups(tenant?.id) || []) : [];
       const combinedFusMap = new Map<string, any>();
       (updatedFollowups || []).forEach((f: any) => {
         if (f && f.id) combinedFusMap.set(String(f.id), f);
