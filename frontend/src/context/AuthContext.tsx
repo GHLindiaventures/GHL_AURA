@@ -73,6 +73,7 @@ interface AuthContextType {
   permissions: string[];
   isAuthenticated: boolean;
   isSuperAdmin: boolean;
+  requiredAccountAction: 'change_password' | 'enroll_mfa' | null;
   loginError: string | null;
   mfaChallenge: { challengeToken: string; email: string } | null;
   login: (email: string, password?: string, roleCode?: RoleCode, tenantSlug?: TenantSlug) => Promise<boolean>;
@@ -91,6 +92,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [mfaChallenge, setMfaChallenge] = useState<{ challengeToken: string; email: string } | null>(null);
+  const [accountActionOverride, setAccountActionOverride] = useState<'change_password' | 'enroll_mfa' | null>(null);
 
   // User session state
   const [user, setUser] = useState<User | null>(() => {
@@ -219,7 +221,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return false;
         }
 
-        const { token, user: userData, tenant: tenantData } = response.data;
+        const { token, user: userData, tenant: tenantData, mustChangePassword, mustEnrollTwoFactor } = response.data;
 
         apiClient.resetLogoutState();
 
@@ -229,8 +231,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         if (userData) {
-          setUser(userData);
+          setUser({
+            ...userData,
+            mustChangePassword: Boolean(userData.mustChangePassword ?? mustChangePassword),
+            mustEnrollTwoFactor: Boolean(userData.mustEnrollTwoFactor ?? mustEnrollTwoFactor),
+          });
         }
+        setAccountActionOverride(null);
 
         if (tenantData) {
           setTenant(tenantData);
@@ -257,13 +264,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const response: any = await authService.verifyMfa(mfaChallenge.challengeToken, code);
       if (response && response.success && response.data) {
-        const { token, user: userData, tenant: tenantData } = response.data;
+        const { token, user: userData, tenant: tenantData, mustChangePassword, mustEnrollTwoFactor } = response.data;
         apiClient.resetLogoutState();
         if (token) {
           sessionStorage.setItem('nexus_auth_token', token);
           localStorage.setItem('nexus_auth_token', token);
         }
-        if (userData) setUser(userData);
+        if (userData) {
+          setUser({
+            ...userData,
+            mustChangePassword: Boolean(userData.mustChangePassword ?? mustChangePassword),
+            mustEnrollTwoFactor: Boolean(userData.mustEnrollTwoFactor ?? mustEnrollTwoFactor),
+          });
+        }
+        setAccountActionOverride(null);
         if (tenantData) setTenant(tenantData);
         setMfaChallenge(null);
         return true;
@@ -286,13 +300,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const response: any = await authService.verifyRecovery(mfaChallenge.challengeToken, recoveryCode);
       if (response && response.success && response.data) {
-        const { token, user: userData, tenant: tenantData } = response.data;
+        const { token, user: userData, tenant: tenantData, mustChangePassword, mustEnrollTwoFactor } = response.data;
         apiClient.resetLogoutState();
         if (token) {
           sessionStorage.setItem('nexus_auth_token', token);
           localStorage.setItem('nexus_auth_token', token);
         }
-        if (userData) setUser(userData);
+        if (userData) {
+          setUser({
+            ...userData,
+            mustChangePassword: Boolean(userData.mustChangePassword ?? mustChangePassword),
+            mustEnrollTwoFactor: Boolean(userData.mustEnrollTwoFactor ?? mustEnrollTwoFactor),
+          });
+        }
+        setAccountActionOverride(null);
         if (tenantData) setTenant(tenantData);
         setMfaChallenge(null);
         return true;
@@ -322,7 +343,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('nexus_current_tenant');
     clearAllKycLocalStorage();
     setMfaChallenge(null);
-    setMfaChallenge(null);
+    setAccountActionOverride(null);
     clearAllKycLocalStorage();
     setLoginError(reason || null);
     setUser(null);
@@ -351,7 +372,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const res: any = await apiClient.get('/auth/me');
       if (res && res.success && res.data) {
         // Backend returns ApiResponse<LoginResponseDto> which is { user: UserDto, tenant: TenantDto }
-        const userData: User | null = res.data.user || (res.data.id ? res.data : null);
+        const rawUser: User | null = res.data.user || (res.data.id ? res.data : null);
+        const userData: User | null = rawUser
+          ? {
+              ...rawUser,
+              mustChangePassword: Boolean(rawUser.mustChangePassword ?? res.data.mustChangePassword),
+              mustEnrollTwoFactor: Boolean(rawUser.mustEnrollTwoFactor ?? res.data.mustEnrollTwoFactor),
+            }
+          : null;
         const tenantData: Tenant | null = res.data.tenant || null;
 
         // Check if user status is suspended/disabled from the response
@@ -375,10 +403,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             prev.email !== userData.email ||
             prev.role?.code !== userData.role?.code ||
             prev.companyId !== userData.companyId ||
+            Boolean(prev.mustChangePassword) !== Boolean(userData.mustChangePassword) ||
+            Boolean(prev.mustEnrollTwoFactor) !== Boolean(userData.mustEnrollTwoFactor) ||
             JSON.stringify(prev.role?.permissions || []) !== JSON.stringify(userData.role?.permissions || []);
 
           if (changed) {
             setUser(userData);
+          }
+          if (!userData.mustChangePassword && !userData.mustEnrollTwoFactor) {
+            setAccountActionOverride(null);
           }
         }
 
@@ -502,8 +535,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
 
+    const handleAccountAction = (ev: Event) => {
+      const action = (ev as CustomEvent<{ action?: 'change_password' | 'enroll_mfa' }>).detail?.action;
+      if (action === 'change_password' || action === 'enroll_mfa') {
+        setAccountActionOverride(action);
+      }
+    };
+
     window.addEventListener('storage', handleStorageEvent);
     window.addEventListener('nexus_auth_unauthorized', handleUnauthorized);
+    window.addEventListener('nexus_account_action_required', handleAccountAction);
     window.addEventListener('nexus_admin_updated', handleAdminUpdated);
     window.addEventListener('nexus_storage_updated', handleAdminUpdated);
     window.addEventListener('focus', handleRevalidate);
@@ -528,12 +569,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch { }
       window.removeEventListener('storage', handleStorageEvent);
       window.removeEventListener('nexus_auth_unauthorized', handleUnauthorized);
+      window.removeEventListener('nexus_account_action_required', handleAccountAction);
       window.removeEventListener('nexus_admin_updated', handleAdminUpdated);
       window.removeEventListener('nexus_storage_updated', handleAdminUpdated);
       window.removeEventListener('focus', handleRevalidate);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
+
+  const requiredAccountAction: 'change_password' | 'enroll_mfa' | null =
+    user?.mustChangePassword
+      ? 'change_password'
+      : user?.mustEnrollTwoFactor
+      ? 'enroll_mfa'
+      : accountActionOverride;
 
   return (
     <AuthContext.Provider
@@ -544,6 +593,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         permissions,
         isAuthenticated: !!user,
         isSuperAdmin,
+        requiredAccountAction,
         loginError,
         mfaChallenge,
         login,

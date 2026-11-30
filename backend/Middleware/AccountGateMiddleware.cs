@@ -31,6 +31,7 @@ public class AccountGateMiddleware
     public async Task InvokeAsync(HttpContext context, ISecurityPolicyProvider policyProvider)
     {
         if (context.Items.TryGetValue("ValidatedCurrentUser", out var obj) && obj is User user
+            && context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Authorization.IAllowAnonymous>() == null
             && !IsAllowed(context.Request.Path))
         {
             var policy = await policyProvider.GetAsync(context.RequestAborted);

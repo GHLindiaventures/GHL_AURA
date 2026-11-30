@@ -109,7 +109,7 @@ function getCallPreferences() {
 }
 
 export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, tenant } = useAuth();
+  const { user, tenant, requiredAccountAction } = useAuth();
   const [availability, setAvailability] = useState<AgentAvailability>('Available');
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [lastCallRecord, setLastCallRecord] = useState<ActiveCall | null>(null);
@@ -121,8 +121,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Sync leads for incoming call lookup
   useEffect(() => {
+    if (requiredAccountAction) return;
     const fetchLeads = () => {
-      if (tenant?.id) {
+      if (tenant?.id && !requiredAccountAction) {
         apiGetLeads(tenant.id).then(setLeads).catch(console.error);
       }
     };
@@ -131,11 +132,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       window.removeEventListener('nexus_storage_updated', fetchLeads);
     };
-  }, [tenant?.id]);
+  }, [tenant?.id, requiredAccountAction]);
 
   // Register Twilio Voice device and incoming call listener
   useEffect(() => {
-    if (user?.id && canPlaceCalls(user)) {
+    if (!requiredAccountAction && user?.id && canPlaceCalls(user)) {
       twilioVoiceService.initializeDevice().catch(err => {
         console.warn('[CallContext] Twilio Voice initialization notice:', err?.message || err);
       });

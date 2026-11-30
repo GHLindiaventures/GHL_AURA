@@ -104,6 +104,14 @@ class ApiClient {
       const err = await res.json().catch(() => ({ message: 'Invalid credentials.' }));
       throw new Error(err.message || 'Invalid email or password.');
     }
+    if (res.status === 403) {
+      const accountAction = res.headers.get('X-Account-Action');
+      if (accountAction === 'change_password' || accountAction === 'enroll_mfa') {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('nexus_account_action_required', { detail: { action: accountAction } }));
+        }
+      }
+    }
     if (!res.ok) {
       throw await this.buildHttpError(res);
     }

@@ -190,6 +190,7 @@ const TenantSupportPage = lazyNamed(() => import('./pages/Support/TenantSupportP
 import { signalRService } from './services/signalRService';
 
 import { ProtectedRoute, RouteStatusView } from './components/common/Guards';
+import { AccountSetupGate } from './components/auth/AccountSetupGate';
 import { Modal } from './components/common/Modal';
 import { ImpersonationBanner } from './components/common/ImpersonationBanner';
 import { storageService } from './services/storageService';
@@ -215,7 +216,7 @@ export const App: React.FC = () => {
     localStorage.removeItem('nexus_dev_leads');
   }, []);
 
-  const { isAuthenticated, isSuperAdmin, tenant, user } = useAuth();
+  const { isAuthenticated, isSuperAdmin, tenant, user, requiredAccountAction } = useAuth();
   const [currentRoute, setCurrentRoute] = useState<string>(() => {
     const path = window.location.pathname;
     if (path && path !== '/' && path !== '/login') {
@@ -719,6 +720,11 @@ export const App: React.FC = () => {
   // If unauthenticated
   if (!isAuthenticated) {
     return <AuthLayout />;
+  }
+
+  // Enforce mandatory password change or MFA setup before mounting layouts/dashboards
+  if (requiredAccountAction) {
+    return <AccountSetupGate action={requiredAccountAction} />;
   }
 
   // Super Admin Console

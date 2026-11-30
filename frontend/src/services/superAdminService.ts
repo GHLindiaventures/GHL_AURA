@@ -2141,18 +2141,14 @@ export class SuperAdminService {
     };
   }
 
-  async setupMfa(): Promise<MfaSetupResponseDto> {
-    const res = await apiClient.post<ApiResponse<MfaSetupResponseDto>>('/auth/mfa/setup').catch(() =>
-      apiClient.post<ApiResponse<MfaSetupResponseDto>>('/super-admin/security/mfa/setup')
-    );
+  async setupMfa(currentPassword?: string): Promise<MfaSetupResponseDto> {
+    const res = await apiClient.post<ApiResponse<MfaSetupResponseDto>>('/auth/mfa/setup', currentPassword ? { currentPassword } : {});
     if (!res || !res.data) throw new Error(res?.message || 'Failed to initiate MFA setup.');
     return res.data;
   }
 
   async verifyAndEnableMfa(code: string): Promise<{ success: boolean; recoveryCodes: string[] }> {
-    const res = await apiClient.post<ApiResponse<any>>('/auth/mfa/verify-setup', { code }).catch(() =>
-      apiClient.post<ApiResponse<any>>('/super-admin/security/mfa/verify-and-enable', { code })
-    );
+    const res = await apiClient.post<ApiResponse<any>>('/auth/mfa/verify-setup', { code });
     if (!res || !res.data) throw new Error(res?.message || 'Failed to verify MFA code.');
     const recoveryCodes: string[] = res.data.recoveryCodes || [];
     return { success: true, recoveryCodes };

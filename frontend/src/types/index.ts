@@ -85,6 +85,8 @@ export interface User {
   lastLogin?: string;
   /** Set by the backend for root / system accounts that cannot be deleted or disabled. */
   isProtected?: boolean;
+  mustChangePassword?: boolean;
+  mustEnrollTwoFactor?: boolean;
   avatar?: string;
   employeeCode?: string;
   designation?: string;
