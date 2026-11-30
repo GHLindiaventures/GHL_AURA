@@ -71,10 +71,37 @@ public class RecordingPlaybackController : ControllerBase
         if (role != "super_admin" && companyId.HasValue && callRecord.CompanyId != companyId.Value)
             return StatusCode(403, "Access denied.");
 
-        if (string.IsNullOrWhiteSpace(callRecord.RecordingUrl) || !callRecord.RecordingUrl.StartsWith("recording:"))
+        var recordingUrl = callRecord.RecordingUrl;
+        if ((string.IsNullOrWhiteSpace(recordingUrl) || !recordingUrl.StartsWith("recording:")) && !string.IsNullOrWhiteSpace(callRecord.TwilioCallSid))
+        {
+            // The recording-status webhook can arrive before the call record is saved (the record is created at wrap-up),
+            // or may never reach a local server. Look the recording up from Twilio by call SID and remember it.
+            try
+            {
+                TwilioClient.Init(settings.AccountSid, settings.AuthToken);
+                var found = await RecordingResource.ReadAsync(callSid: callRecord.TwilioCallSid, limit: 5);
+                var ready = found.FirstOrDefault(r => r.Status == RecordingResource.StatusEnum.Completed);
+                if (ready != null)
+                {
+                    recordingUrl = $"recording:{ready.Sid}";
+                    var tracked = await _context.CallRecords.FirstOrDefaultAsync(c => c.Id == callRecordId, ct);
+                    if (tracked != null)
+                    {
+                        tracked.RecordingUrl = recordingUrl;
+                        await _context.SaveChangesAsync(ct);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not look up recording for call SID {Sid}", callRecord.TwilioCallSid);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(recordingUrl) || !recordingUrl.StartsWith("recording:"))
             return NotFound("No recording available for this call.");
 
-        var recordingSid = callRecord.RecordingUrl.Replace("recording:", "");
+        var recordingSid = recordingUrl.Replace("recording:", "");
 
         try
         {

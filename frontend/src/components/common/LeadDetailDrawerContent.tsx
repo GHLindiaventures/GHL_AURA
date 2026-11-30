@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { CallRecordingPlayer } from './CallRecordingPlayer';
 import {
   Phone,
   FileText,
@@ -619,12 +620,12 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
                   )}
 
                   {/* Audio Player / Honest Recording State */}
-                  {c.recordingUrl ? (
+                  {(c.recordingUrl || c.twilioCallSid) ? (
                     <div style={{ marginTop: 10 }}>
                       <div style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
                         <Volume2 size={12} /> Call Recording Audio
                       </div>
-                      <audio controls src={c.recordingUrl} style={{ width: '100%', height: 36 }} />
+                      <CallRecordingPlayer callId={c.id} twilioCallSid={c.twilioCallSid} recordingUrl={c.recordingUrl} />
                     </div>
                   ) : (
                     <div style={{ marginTop: 8, fontSize: 11, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 5 }}>

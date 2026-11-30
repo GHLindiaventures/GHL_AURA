@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { CallRecordingPlayer } from '../../components/common/CallRecordingPlayer';
 import {
   Building2,
   Phone,
@@ -1602,13 +1603,13 @@ export const CustomersPage: React.FC = () => {
                                         <Volume2 size={14} />
                                         <span>Voice Recording</span>
                                       </div>
-                                      <span className={`badge badge-sm ${c.recordingUrl ? 'badge-success' : 'badge-neutral'}`}>
-                                        {c.recordingUrl ? 'Recording Available' : 'Unavailable'}
+                                      <span className={`badge badge-sm ${(c.recordingUrl || c.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`}>
+                                        {(c.recordingUrl || c.twilioCallSid) ? 'Recording Available' : 'Unavailable'}
                                       </span>
                                     </div>
-                                    {c.recordingUrl ? (
+                                    {(c.recordingUrl || c.twilioCallSid) ? (
                                       <div className="customer-call-audio-wrap">
-                                        <audio controls src={c.recordingUrl} className="customer-call-audio-player" />
+                                        <CallRecordingPlayer callId={c.id} twilioCallSid={c.twilioCallSid} recordingUrl={c.recordingUrl} />
                                       </div>
                                     ) : (
                                       <div className="customer-call-diagnostic-box">
@@ -1808,14 +1809,14 @@ export const CustomersPage: React.FC = () => {
                                     <Volume2 size={14} />
                                     <span>Voice Recording</span>
                                   </div>
-                                  <span className={`badge badge-sm ${c.recordingUrl ? 'badge-success' : 'badge-neutral'}`}>
-                                    {c.recordingUrl ? 'Recording Available' : 'Recording Unavailable'}
+                                  <span className={`badge badge-sm ${(c.recordingUrl || c.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`}>
+                                    {(c.recordingUrl || c.twilioCallSid) ? 'Recording Available' : 'Recording Unavailable'}
                                   </span>
                                 </div>
 
-                                {c.recordingUrl ? (
+                                {(c.recordingUrl || c.twilioCallSid) ? (
                                   <div className="customer-call-audio-wrap">
-                                    <audio controls src={c.recordingUrl} className="customer-call-audio-player" />
+                                    <CallRecordingPlayer callId={c.id} twilioCallSid={c.twilioCallSid} recordingUrl={c.recordingUrl} />
                                   </div>
                                 ) : (
                                   <div className="customer-call-diagnostic-box">

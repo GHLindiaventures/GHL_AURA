@@ -56,6 +56,7 @@ interface ActiveCall {
   isSimulated?: boolean;
   providerStatus?: string;
   twilioCallSid?: string;
+  wasConnected?: boolean;
   errorMessage?: string;
 }
 
@@ -191,6 +192,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 status: 'ended',
                 twilioCallSid: incomingCall.parameters.CallSid || prev.twilioCallSid,
                 duration: prev.status === 'connected' ? prev.duration : 0,
+              wasConnected: prev.status === 'connected',
               };
               setLastCallRecord(finished);
               setShowDispositionModal(true);
@@ -332,6 +334,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
               status: 'ended',
               twilioCallSid: call.parameters.CallSid || prev.twilioCallSid,
               duration: prev.status === 'connected' ? prev.duration : 0,
+              wasConnected: prev.status === 'connected',
             };
             setLastCallRecord(finished);
             setShowDispositionModal(true);
@@ -534,7 +537,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     reason?: string
   ) => {
     if (lastCallRecord && tenant && user) {
-      const isRealConnected = !lastCallRecord.isSimulated && lastCallRecord.status === 'connected';
+      const isRealConnected = !lastCallRecord.isSimulated && (lastCallRecord.status === 'connected' || !!lastCallRecord.wasConnected);
       const isSim = !isRealConnected;
       let finalNotes = notes || lastCallRecord.quickNotes || '';
       if (isSim && !finalNotes.includes('Simulated') && !finalNotes.includes('Not Connected')) {
