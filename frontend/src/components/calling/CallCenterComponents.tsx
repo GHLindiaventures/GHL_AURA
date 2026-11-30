@@ -1389,7 +1389,7 @@ export const DispositionModal: React.FC = () => {
             customerId: customerIdNum,
           });
         } else {
-          const tw = await messagingService.send({ to: effectivePhone, body: customerMessage.trim(), channel: selectedChannel, leadId: leadIdNum, customerId: customerIdNum });
+          const tw = await messagingService.send({ to: effectivePhone, body: customerMessage.trim(), channel: selectedChannel, leadId: leadIdNum, customerId: customerIdNum, callSid: lastCallRecord.twilioCallSid });
           if (!tw.success) {
             setSendDeliveryNotice({ type: 'error', text: tw.message || 'The message could not be sent.' });
             setIsSubmitting(false);

@@ -22,10 +22,12 @@ public class MessagesController : ControllerBase
     private readonly ApplicationDbContext _db;
     private readonly ICurrentUserService _user;
     private readonly ITwilioMessagingService _twilio;
+    private readonly Microsoft.Extensions.Options.IOptions<backend.Configuration.TwilioSettings> _twilioOptions;
 
-    public MessagesController(ApplicationDbContext db, ICurrentUserService user, ITwilioMessagingService twilio)
+    public MessagesController(ApplicationDbContext db, ICurrentUserService user, ITwilioMessagingService twilio,
+        Microsoft.Extensions.Options.IOptions<backend.Configuration.TwilioSettings> twilioOptions)
     {
-        _db = db; _user = user; _twilio = twilio;
+        _db = db; _user = user; _twilio = twilio; _twilioOptions = twilioOptions;
     }
 
     private bool IsAdmin => (_user.Role ?? string.Empty).ToLowerInvariant() is "company_admin" or "super_admin" or "admin" or "sales_manager";
@@ -45,6 +47,27 @@ public class MessagesController : ControllerBase
             WhatsAppConfigured = _twilio.WhatsAppConfigured,
             WhatsAppSandbox = _twilio.WhatsAppIsSandbox,
         }));
+
+    /// <summary>True when Twilio confirms this user placed the call (from their own browser client, within 48h) and one of its legs dialled this number.</summary>
+    private async Task<bool> CalledThisNumberAsync(string? callSid, int companyId, int userId, string toE164)
+    {
+        if (string.IsNullOrWhiteSpace(callSid) || !callSid.StartsWith("CA") || callSid.Length > 64) return false;
+        var s = _twilioOptions.Value;
+        if (string.IsNullOrWhiteSpace(s.AccountSid) || string.IsNullOrWhiteSpace(s.AuthToken)) return false;
+        try
+        {
+            Twilio.TwilioClient.Init(s.AccountSid, s.AuthToken);
+            var parent = await Twilio.Rest.Api.V2010.Account.CallResource.FetchAsync(callSid);
+            if (!string.Equals(parent.From, $"client:agent_{userId}_{companyId}", StringComparison.OrdinalIgnoreCase)) return false;
+            if (parent.StartTime.HasValue && parent.StartTime.Value < DateTime.UtcNow.AddHours(-48)) return false;
+            var legs = await Twilio.Rest.Api.V2010.Account.CallResource.ReadAsync(parentCallSid: callSid, limit: 5);
+            return legs.Any(l => Last10(l.To) == Last10(toE164));
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     [HttpPost("send")]
     public async Task<IActionResult> Send([FromBody] SendMessageDto dto, CancellationToken ct)
@@ -82,7 +105,7 @@ public class MessagesController : ControllerBase
                 return StatusCode(403, ApiResponse<MessageLogDto>.FailureResult("You can message only customers assigned to you."));
             contactPhone = cust.Phone;
         }
-        else if (!IsAdmin)
+        else if (!IsAdmin && !await CalledThisNumberAsync(dto.CallSid, companyId, userId, to))
         {
             return StatusCode(403, ApiResponse<MessageLogDto>.FailureResult("Messages can only be sent to a lead or customer record."));
         }

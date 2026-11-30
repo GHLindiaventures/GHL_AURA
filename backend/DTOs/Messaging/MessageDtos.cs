@@ -8,6 +8,8 @@ public class SendMessageDto
     public string Channel { get; set; } = "sms";
     public int? LeadId { get; set; }
     public int? CustomerId { get; set; }
+    /// <summary>Twilio call SID of a call this user just made; lets them message the number they called when it is not a saved lead / customer.</summary>
+    public string? CallSid { get; set; }
 }
 
 public class MessageLogDto

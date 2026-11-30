@@ -33,7 +33,7 @@ export const messagingService = {
   },
 
   /** Sends an SMS / WhatsApp message to a lead or customer. The server refuses numbers that are not theirs. */
-  async send(input: { to: string; body: string; channel: MessageChannel; leadId?: number; customerId?: number }): Promise<{ success: boolean; message?: string; data?: SentMessage }> {
+  async send(input: { to: string; body: string; channel: MessageChannel; leadId?: number; customerId?: number; callSid?: string }): Promise<{ success: boolean; message?: string; data?: SentMessage }> {
     try {
       const res = await apiClient.post<any>('/messages/send', input);
       return { success: Boolean(res?.success), message: res?.message, data: res?.data };
