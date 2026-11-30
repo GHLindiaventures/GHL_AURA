@@ -48,6 +48,7 @@ import { User as UserModel } from '../../types';
 import { getAgentRoleInfo, getAssigningSalesAgentInfo } from '../../utils/agentRoleUtils';
 import { formatSmartScheduleDate, isDateToday, isDateOverdue } from '../../utils/dateUtils';
 import { FollowupBookingDialog, type BookingSelection } from '../../components/common/FollowupBookingDialog';
+import { SendMessageModal, type MessageContact } from '../../components/common/SendMessageModal';
 import { isJaminAdminUser } from '../../utils/tenantRoles';
 import './FollowupsPage.css';
 import '../Leads/LeadsPage.css';
@@ -283,6 +284,19 @@ export const FollowupsPage: React.FC = () => {
 
   // Booking from a follow-up (Jamin): shows the plots the customer visited, or asks for the plot and location.
   const [bookingFollowup, setBookingFollowup] = useState<Followup | null>(null);
+  // SMS / WhatsApp to the person on a follow-up (leads and customers only).
+  const [messageContact, setMessageContact] = useState<MessageContact | null>(null);
+  const openMessage = (f: Followup) => {
+    const id = Number(String(f.contactId ?? '').replace(/\D/g, ''));
+    const isCustomer = f.contactType === 'customer';
+    setMessageContact({
+      name: f.contactName,
+      phone: f.contactPhone,
+      leadId: !isCustomer && id > 0 ? id : undefined,
+      customerId: isCustomer && id > 0 ? id : undefined,
+    });
+  };
+  const canMessage = (f: Followup) => !!f.contactPhone && f.contactType !== 'investor';
   const canBookFromFollowup = tenant?.slug === 'jamin';
   const handleProceedToBooking = (sel: BookingSelection) => {
     try {
@@ -2210,6 +2224,18 @@ export const FollowupsPage: React.FC = () => {
                       <Phone size={13} /> Call
                     </button>
                   )}
+                  {canMessage(f) && (
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      title="Send an SMS or WhatsApp message"
+                      onClick={e => {
+                        e.stopPropagation();
+                        openMessage(f);
+                      }}
+                    >
+                      Message
+                    </button>
+                  )}
                   {canBookFromFollowup && (
                     <button
                       className="btn btn-primary btn-sm"
@@ -2241,6 +2267,8 @@ export const FollowupsPage: React.FC = () => {
         } : null}
         onProceed={handleProceedToBooking}
       />
+
+      <SendMessageModal isOpen={!!messageContact} onClose={() => setMessageContact(null)} contact={messageContact} />
 
       {/* Reschedule Modal */}
       <Modal
@@ -2357,6 +2385,11 @@ export const FollowupsPage: React.FC = () => {
                       }}
                     >
                       <Phone size={14} /> Call Contact
+                    </button>
+                  )}
+                  {canMessage(drawerFollowup) && (
+                    <button className="btn btn-secondary" onClick={() => openMessage(drawerFollowup)}>
+                      Message
                     </button>
                   )}
                   {canBookFromFollowup && (

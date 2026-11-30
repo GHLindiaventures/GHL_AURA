@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { CallTranscriptView } from '../../components/common/CallTranscriptView';
+import { CallRecordingPlayer } from '../../components/common/CallRecordingPlayer';
 import { History, Phone, FileText, Download, AlertCircle, Users, ShieldAlert, Calendar, Clock } from 'lucide-react';
 import Papa from 'papaparse';
 import { CallRecord, User, Consultation } from '../../types';
@@ -684,12 +686,12 @@ export const CallHistoryPage: React.FC = () => {
                 <div className="card" style={{ padding: 18, border: '1px solid var(--border-base)' }}>
                   <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span>Call Voice Recording</span>
-                    <span className={`badge ${transcriptCall.recordingUrl && !transcriptCall.recordingUrl.includes('sample.mp3') ? 'badge-success' : 'badge-neutral'}`} style={{ fontSize: 11 }}>
-                      {transcriptCall.recordingUrl && !transcriptCall.recordingUrl.includes('sample.mp3') ? 'Recording Available' : 'Not Available'}
+                    <span className={`badge ${(transcriptCall.recordingUrl || transcriptCall.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`} style={{ fontSize: 11 }}>
+                      {(transcriptCall.recordingUrl || transcriptCall.twilioCallSid) ? 'Recording Available' : 'Not Available'}
                     </span>
                   </div>
-                  {transcriptCall.recordingUrl && !transcriptCall.recordingUrl.includes('sample.mp3') ? (
-                    <audio controls src={transcriptCall.recordingUrl} style={{ width: '100%', marginTop: 6 }} />
+                  {(transcriptCall.recordingUrl || transcriptCall.twilioCallSid) ? (
+                    <CallRecordingPlayer callId={transcriptCall.id} twilioCallSid={transcriptCall.twilioCallSid} recordingUrl={transcriptCall.recordingUrl} style={{ marginTop: 6 }} />
                   ) : (
                     <div
                       style={{
@@ -717,13 +719,13 @@ export const CallHistoryPage: React.FC = () => {
                 <div className="card" style={{ padding: 18 }}>
                   <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ textTransform: 'uppercase', color: 'var(--text-muted)', fontSize: 12 }}>Call Transcript</span>
-                    <span className={`badge ${transcriptCall.transcription && !transcriptCall.transcription.startsWith('Automated Call Transcript: Agent') ? 'badge-success' : 'badge-neutral'}`} style={{ fontSize: 11 }}>
-                      {transcriptCall.transcription && !transcriptCall.transcription.startsWith('Automated Call Transcript: Agent') ? 'Transcript Available' : 'Not Available'}
+                    <span className={`badge ${(transcriptCall.transcription || transcriptCall.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`} style={{ fontSize: 11 }}>
+                      {(transcriptCall.transcription || transcriptCall.twilioCallSid) ? 'Transcript Available' : 'Not Available'}
                     </span>
                   </div>
-                  {transcriptCall.transcription && !transcriptCall.transcription.startsWith('Automated Call Transcript: Agent') ? (
+                  {(transcriptCall.transcription || transcriptCall.twilioCallSid) ? (
                     <p style={{ fontSize: 13, color: 'var(--text-primary)', lineHeight: 1.6, whiteSpace: 'pre-wrap', margin: 0 }}>
-                      {transcriptCall.transcription}
+                      <CallTranscriptView callId={transcriptCall.id} twilioCallSid={transcriptCall.twilioCallSid} transcription={transcriptCall.transcription} />
                     </p>
                   ) : (
                     <div

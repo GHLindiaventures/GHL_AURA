@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { CallTranscriptView } from '../../components/common/CallTranscriptView';
+import { CallRecordingPlayer } from '../../components/common/CallRecordingPlayer';
 import {
   Building2,
   Phone,
@@ -1612,13 +1614,13 @@ export const CustomersPage: React.FC = () => {
                                         <Volume2 size={14} />
                                         <span>Voice Recording</span>
                                       </div>
-                                      <span className={`badge badge-sm ${c.recordingUrl ? 'badge-success' : 'badge-neutral'}`}>
-                                        {c.recordingUrl ? 'Recording Available' : 'Unavailable'}
+                                      <span className={`badge badge-sm ${(c.recordingUrl || c.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`}>
+                                        {(c.recordingUrl || c.twilioCallSid) ? 'Recording Available' : 'Unavailable'}
                                       </span>
                                     </div>
-                                    {c.recordingUrl ? (
+                                    {(c.recordingUrl || c.twilioCallSid) ? (
                                       <div className="customer-call-audio-wrap">
-                                        <audio controls src={c.recordingUrl} className="customer-call-audio-player" />
+                                        <CallRecordingPlayer callId={c.id} twilioCallSid={c.twilioCallSid} recordingUrl={c.recordingUrl} />
                                       </div>
                                     ) : (
                                       <div className="customer-call-diagnostic-box">
@@ -1638,13 +1640,13 @@ export const CustomersPage: React.FC = () => {
                                         <FileText size={14} />
                                         <span>Call Transcript</span>
                                       </div>
-                                      <span className={`badge badge-sm ${c.transcription ? 'badge-success' : 'badge-neutral'}`}>
-                                        {c.transcription ? 'Transcript Available' : 'Transcript unavailable'}
+                                      <span className={`badge badge-sm ${(c.transcription || c.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`}>
+                                        {(c.transcription || c.twilioCallSid) ? 'Transcript Available' : 'Transcript unavailable'}
                                       </span>
                                     </div>
-                                    {c.transcription ? (
+                                    {(c.transcription || c.twilioCallSid) ? (
                                       <div className="customer-call-transcript-wrap">
-                                        <p className="customer-call-transcript-text">{c.transcription}</p>
+                                        <p className="customer-call-transcript-text"><CallTranscriptView callId={c.id} twilioCallSid={c.twilioCallSid} transcription={c.transcription} /></p>
                                       </div>
                                     ) : (
                                       <div className="customer-call-diagnostic-box">
@@ -1818,14 +1820,14 @@ export const CustomersPage: React.FC = () => {
                                     <Volume2 size={14} />
                                     <span>Voice Recording</span>
                                   </div>
-                                  <span className={`badge badge-sm ${c.recordingUrl ? 'badge-success' : 'badge-neutral'}`}>
-                                    {c.recordingUrl ? 'Recording Available' : 'Recording Unavailable'}
+                                  <span className={`badge badge-sm ${(c.recordingUrl || c.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`}>
+                                    {(c.recordingUrl || c.twilioCallSid) ? 'Recording Available' : 'Recording Unavailable'}
                                   </span>
                                 </div>
 
-                                {c.recordingUrl ? (
+                                {(c.recordingUrl || c.twilioCallSid) ? (
                                   <div className="customer-call-audio-wrap">
-                                    <audio controls src={c.recordingUrl} className="customer-call-audio-player" />
+                                    <CallRecordingPlayer callId={c.id} twilioCallSid={c.twilioCallSid} recordingUrl={c.recordingUrl} />
                                   </div>
                                 ) : (
                                   <div className="customer-call-diagnostic-box">
@@ -1847,14 +1849,14 @@ export const CustomersPage: React.FC = () => {
                                     <FileText size={14} />
                                     <span>Call Transcript</span>
                                   </div>
-                                  <span className={`badge badge-sm ${c.transcription ? 'badge-success' : 'badge-neutral'}`}>
-                                    {c.transcription ? 'Transcript Available' : 'Transcript unavailable'}
+                                  <span className={`badge badge-sm ${(c.transcription || c.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`}>
+                                    {(c.transcription || c.twilioCallSid) ? 'Transcript Available' : 'Transcript unavailable'}
                                   </span>
                                 </div>
 
-                                {c.transcription ? (
+                                {(c.transcription || c.twilioCallSid) ? (
                                   <div className="customer-call-transcript-wrap">
-                                    <p className="customer-call-transcript-text">{c.transcription}</p>
+                                    <p className="customer-call-transcript-text"><CallTranscriptView callId={c.id} twilioCallSid={c.twilioCallSid} transcription={c.transcription} /></p>
                                   </div>
                                 ) : (
                                   <div className="customer-call-diagnostic-box">

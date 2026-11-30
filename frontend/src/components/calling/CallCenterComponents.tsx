@@ -79,6 +79,7 @@ import {
 import { useCall, AgentAvailability } from '../../context/CallContext';
 import { useAuth } from '../../context/AuthContext';
 import { CallDisposition, Lead, Consultation, CallRecord } from '../../types';
+import { messagingService } from '../../services/messagingService';
 import { logCall, saveConsultation, sendCustomerMessage, getMessagingChannels, MessagingChannelStatus } from '../../services/ghlApiService';
 import { Modal } from '../common/Modal';
 import { Drawer } from '../common/Drawer';
@@ -1243,8 +1244,13 @@ export const DispositionModal: React.FC = () => {
     setSendDeliveryNotice(null);
 
     // Fetch active backend messaging channel configurations
-    getMessagingChannels().then(ch => {
-      if (ch && ch.length) setChannelsStatus(ch);
+    Promise.all([getMessagingChannels().catch(() => [] as MessagingChannelStatus[]), messagingService.getStatus()]).then(([ch, tw]) => {
+      const base = ch && ch.length ? ch : [];
+      setChannelsStatus(base.map(c => {
+        if (c.channel === 'sms' && tw) return { ...c, configured: tw.smsConfigured, provider: 'Twilio', statusMessage: 'SMS via Twilio.' };
+        if (c.channel === 'whatsapp' && tw) return { ...c, configured: tw.whatsAppConfigured, provider: tw.whatsAppSandbox ? 'Twilio (sandbox)' : 'Twilio', statusMessage: tw.whatsAppSandbox ? 'WhatsApp via Twilio sandbox: customer must send the join code first.' : 'WhatsApp via Twilio.' };
+        return c;
+      }));
     }).catch(console.error);
   }, [lastCallRecord?.id, lastCallRecord?.matchedRecord?.type, lastCallRecord?.sourceFollowupId, lastCallRecord?.callModule, (lastCallRecord as any)?.isFromOther, user?.role?.code, tenant?.id]);
 
@@ -1371,15 +1377,29 @@ export const DispositionModal: React.FC = () => {
         const customerIdNum = parseInt(String(lastCallRecord.matchedRecord?.type === 'customer' ? lastCallRecord.matchedRecord.id : '').replace(/\D/g, ''), 10) || undefined;
         const effectivePhone = recipientPhone.trim() || (lastCallRecord.contactPhone || '').trim();
 
-        const sendResult = await sendCustomerMessage({
-          recipientEmail: recipientEmail.trim(),
-          recipientPhone: effectivePhone,
-          recipientName: lastCallRecord.contactName,
-          message: customerMessage.trim(),
-          channel: selectedChannel,
-          leadId: leadIdNum,
-          customerId: customerIdNum,
-        });
+        let sendResult: Awaited<ReturnType<typeof sendCustomerMessage>>;
+        if (selectedChannel === 'email') {
+          sendResult = await sendCustomerMessage({
+            recipientEmail: recipientEmail.trim(),
+            recipientPhone: effectivePhone,
+            recipientName: lastCallRecord.contactName,
+            message: customerMessage.trim(),
+            channel: selectedChannel,
+            leadId: leadIdNum,
+            customerId: customerIdNum,
+          });
+        } else {
+          const tw = await messagingService.send({ to: effectivePhone, body: customerMessage.trim(), channel: selectedChannel, leadId: leadIdNum, customerId: customerIdNum, callSid: lastCallRecord.twilioCallSid });
+          if (!tw.success) {
+            setSendDeliveryNotice({ type: 'error', text: tw.message || 'The message could not be sent.' });
+            setIsSubmitting(false);
+            return;
+          }
+          sendResult = {
+            success: true, delivered: true, channel: selectedChannel, recipient: effectivePhone,
+            message: customerMessage.trim(), deliveryResult: tw.message || '', sentAt: new Date().toISOString(), sentByName: '', sentByRole: '',
+          };
+        }
 
         if (!sendResult.delivered) {
           console.warn('[CallCenterComponents] Message dispatch unavailable:', sendResult.deliveryResult);
@@ -1580,7 +1600,7 @@ export const DispositionModal: React.FC = () => {
                   <span>Customized Message to Customer</span>
                 </div>
                 <span className="disposition-channel-badge">
-                  {selectedChannel === 'email' ? 'Provider: Gmail SMTP (Active)' : `${selectedChannel.toUpperCase()} Gateway (Not Configured)`}
+                  {selectedChannel === 'email' ? 'Provider: Gmail SMTP (Active)' : (channelsStatus.find(c => c.channel === selectedChannel)?.configured ? 'Provider: Twilio (Active)' : `${selectedChannel.toUpperCase()} Gateway (Not Configured)`)}
                 </span>
               </div>
 
@@ -1625,7 +1645,7 @@ export const DispositionModal: React.FC = () => {
               </div>
 
               {/* Clear notice when selected channel is NOT configured */}
-              {selectedChannel !== 'email' && (
+              {selectedChannel !== 'email' && !channelsStatus.find(c => c.channel === selectedChannel)?.configured && (
                 <div className="disposition-notice-alert error" style={{ margin: '4px 0 6px' }}>
                   <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
                   <div>
@@ -1683,7 +1703,9 @@ export const DispositionModal: React.FC = () => {
                 <div className="form-group" style={{ marginBottom: 4 }}>
                   <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span>Recipient Mobile Number ({selectedChannel.toUpperCase()}) <span style={{ color: '#ef4444' }}>*</span></span>
-                    <span style={{ fontSize: 11, color: '#ef4444' }}>● Gateway Not Configured</span>
+                    {channelsStatus.find(c => c.channel === selectedChannel)?.configured
+                      ? <span style={{ fontSize: 11, color: '#10b981' }}>● Twilio Active</span>
+                      : <span style={{ fontSize: 11, color: '#ef4444' }}>● Gateway Not Configured</span>}
                   </label>
                   <input
                     type="text"
