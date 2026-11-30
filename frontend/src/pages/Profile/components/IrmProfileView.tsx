@@ -47,13 +47,12 @@ import {
   getIrmOtherRecords,
 } from '../../../services/ghlApiService';
 import { storageService } from '../../../services/storageService';
-import { apiUrl } from '../../../utils/apiUrl';
-import { getAuthHeaders } from '../../../utils/authHeaders';
 import { Drawer } from '../../../components/common/Drawer';
 import { LeadDetailDrawerContent } from '../../../components/common/LeadDetailDrawerContent';
 import { CallRecord, Lead, Followup, Consultation, InvestmentOpportunity, Investor, Deal, IrmOtherRecord } from '../../../types';
 import { formatSmartScheduleDate } from '../../../utils/dateUtils';
 import './IrmProfileView.css';
+import { apiClient } from '../../../services/apiClient';
 
 // ── Persistence helper ─────────────────────────────────────────────────────────
 const saveStoredUser = (updatedUser: any) => {
@@ -227,9 +226,7 @@ export const IrmProfileView: React.FC = () => {
 
       // Fetch live KYCs
       try {
-        const kycRes = await fetch(apiUrl('/irm/kyc/all'), {
-          headers: getAuthHeaders(),
-        });
+        const kycRes = await apiClient.fetchRaw('/irm/kyc/all');
         if (kycRes.ok) {
           const kycJson = await kycRes.json();
           if (kycJson?.success && Array.isArray(kycJson.data)) {

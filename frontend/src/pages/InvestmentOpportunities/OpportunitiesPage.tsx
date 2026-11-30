@@ -44,11 +44,10 @@ import { StatusChip } from '../../components/common/StatusChip';
 import { FilterBar } from '../../components/common/FilterBar';
 import { Modal } from '../../components/common/Modal';
 import { ErrorAlertBanner } from '../../components/common/ErrorAlertBanner';
-import { apiUrl } from '../../utils/apiUrl';
-import { getAuthHeaders } from '../../utils/authHeaders';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
 import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 import './OpportunitiesPage.css';
+import { apiClient } from '../../services/apiClient';
 
 // ─── Stage enum (full ordered list) ─────────────────────────────────────────
 const STAGES: InvestmentOpportunity['stage'][] = [
@@ -283,7 +282,7 @@ export const OpportunitiesPage: React.FC = () => {
     if (formErrors[key]) setFormErrors(prev => ({ ...prev, [key]: undefined }));
   };
 
-  const handleSaveOpp = () => {
+  const handleSaveOpp = async () => {
     const errors: Partial<Record<keyof OppForm, string>> = {};
     if (!form.title.trim()) errors.title = 'Title is required.';
     if (!form.investorId) errors.investorId = 'Please select an investor.';
@@ -308,14 +307,26 @@ export const OpportunitiesPage: React.FC = () => {
       notes: form.notes.trim(),
     };
 
-    apiSaveOpportunity(opp).catch(console.error);
-    closeModal();
+    try {
+      await apiSaveOpportunity(opp);
+      closeModal();
+      showToast('Opportunity saved successfully.');
+    } catch (err: any) {
+      console.error('Failed to save opportunity:', err);
+      showToast(err?.message || 'Failed to save opportunity.');
+    }
   };
 
   // ── Delete handler ────────────────────────────────────────────────────────
-  const handleDeleteOpp = (o: InvestmentOpportunity) => {
+  const handleDeleteOpp = async (o: InvestmentOpportunity) => {
     if (!window.confirm(`Delete opportunity "${o.title}"? This cannot be undone.`)) return;
-    apiDeleteOpportunity(o.id).catch(console.error);
+    try {
+      await apiDeleteOpportunity(o.id);
+      showToast('Opportunity deleted.');
+    } catch (err: any) {
+      console.error('Failed to delete opportunity:', err);
+      showToast(err?.message || 'Failed to delete opportunity.');
+    }
   };
 
   // ── Move Stage handlers ───────────────────────────────────────────────────
@@ -324,10 +335,16 @@ export const OpportunitiesPage: React.FC = () => {
     setNewStage(o.stage);
   };
 
-  const handleMoveStage = () => {
+  const handleMoveStage = async () => {
     if (!stageModalOpp) return;
-    apiSaveOpportunity({ ...stageModalOpp, stage: newStage }).catch(console.error);
-    setStageModalOpp(null);
+    try {
+      await apiSaveOpportunity({ ...stageModalOpp, stage: newStage });
+      setStageModalOpp(null);
+      showToast(`Stage updated to ${newStage}.`);
+    } catch (err: any) {
+      console.error('Failed to move opportunity stage:', err);
+      showToast(err?.message || 'Failed to update opportunity stage.');
+    }
   };
 
   // ── Table columns ─────────────────────────────────────────────────────────
@@ -755,7 +772,7 @@ export const OpportunitiesPage: React.FC = () => {
         const kycId = (detailDeal as any).kycId || (detailDeal as any).kycRecordId;
         if (kycId) {
           try {
-            const res = await fetch(apiUrl(`/irm/kyc/${kycId}`), { headers: getAuthHeaders() });
+            const res = await apiClient.fetchRaw(`/irm/kyc/${kycId}`);
             if (res.ok) {
               const json = await res.json();
               if (json.success && json.data) kycRecord = json.data;
@@ -768,7 +785,7 @@ export const OpportunitiesPage: React.FC = () => {
           const numId = parseInt(String(detailDeal.customerId).replace(/\D/g, ''), 10);
           if (numId > 0) {
             try {
-              const res = await fetch(apiUrl(`/irm/kyc/${numId}`), { headers: getAuthHeaders() });
+              const res = await apiClient.fetchRaw(`/irm/kyc/${numId}`);
               if (res.ok) {
                 const json = await res.json();
                 if (json.success && json.data) kycRecord = json.data;
@@ -780,7 +797,7 @@ export const OpportunitiesPage: React.FC = () => {
         // 3. Fetch by email
         if (!kycRecord && detailDeal.email && detailDeal.email.trim()) {
           try {
-            const res = await fetch(apiUrl(`/irm/kyc/by-email?email=${encodeURIComponent(detailDeal.email.trim())}`), { headers: getAuthHeaders() });
+            const res = await apiClient.fetchRaw(`/irm/kyc/by-email?email=${encodeURIComponent(detailDeal.email.trim())}`);
             if (res.ok) {
               const json = await res.json();
               if (json.success && json.data) kycRecord = json.data;
@@ -791,7 +808,7 @@ export const OpportunitiesPage: React.FC = () => {
         // 4. Fetch by phone
         if (!kycRecord && detailDeal.phone && detailDeal.phone.trim()) {
           try {
-            const res = await fetch(apiUrl(`/irm/kyc/by-phone?phone=${encodeURIComponent(detailDeal.phone.trim())}`), { headers: getAuthHeaders() });
+            const res = await apiClient.fetchRaw(`/irm/kyc/by-phone?phone=${encodeURIComponent(detailDeal.phone.trim())}`);
             if (res.ok) {
               const json = await res.json();
               if (json.success && json.data) kycRecord = json.data;
@@ -802,7 +819,7 @@ export const OpportunitiesPage: React.FC = () => {
         // 5. Fallback: match from all KYCs in DB
         if (!kycRecord) {
           try {
-            const res = await fetch(apiUrl('/irm/kyc/all'), { headers: getAuthHeaders() });
+            const res = await apiClient.fetchRaw('/irm/kyc/all');
             if (res.ok) {
               const json = await res.json();
               if (json.success && Array.isArray(json.data)) {
@@ -821,7 +838,7 @@ export const OpportunitiesPage: React.FC = () => {
                 });
 
                 if (matchedSummary?.id) {
-                  const detailRes = await fetch(apiUrl(`/irm/kyc/${matchedSummary.id}`), { headers: getAuthHeaders() });
+                  const detailRes = await apiClient.fetchRaw(`/irm/kyc/${matchedSummary.id}`);
                   if (detailRes.ok) {
                     const detailJson = await detailRes.json();
                     if (detailJson.success && detailJson.data) kycRecord = detailJson.data;

@@ -16,7 +16,7 @@ public class PlatformTicket
     public string? TenantName { get; set; }
     public string? TenantSlug { get; set; }
     public string ReportedByName { get; set; } = "Super Admin";
-    public string ReportedByEmail { get; set; } = "superadmin@nexusplatform.io";
+    public string ReportedByEmail { get; set; } = "superadmin@ghlaura.io";
     public string? AssignedToName { get; set; } = "Platform Operations";
     public string? AssignedToEmail { get; set; }
     public string? ResolutionNotes { get; set; }

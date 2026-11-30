@@ -6,7 +6,7 @@ public interface ITotpService
     string GenerateSecret();
 
     /// <summary>Formats standard otpauth:// URL for authenticator applications.</summary>
-    string GenerateQrCodeUri(string email, string secret, string issuer = "NexusSales Platform");
+    string GenerateQrCodeUri(string email, string secret, string issuer = "GHL AURA");
 
     /// <summary>Validates a 6-digit TOTP code against the secret with a 30s clock drift window.</summary>
     bool VerifyCode(string secret, string code);

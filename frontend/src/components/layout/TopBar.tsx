@@ -17,7 +17,7 @@ import { PersonaSwitcher } from './PersonaSwitcher';
 import { storageService } from '../../services/storageService';
 import { FEATURES } from '../../constants/features';
 import { ExportReportModal } from '../modals/ExportReportModal';
-import { getAuthHeaders } from '../../utils/authHeaders';
+import { apiClient } from '../../services/apiClient';
 import './TopBar.css';
 
 
@@ -124,10 +124,8 @@ export const TopBar: React.FC<TopBarProps> = ({ onNavigate, onOpenQuickCreate })
   const handleExport = async (moduleName: string) => {
     setIsExportModalOpen(false);
     try {
-      const url = `/api/Reports/export${moduleName === 'All' ? '' : '?module=' + moduleName}`;
-      const res = await fetch(url, {
-        headers: getAuthHeaders()
-      });
+      const url = `/Reports/export${moduleName === 'All' ? '' : '?module=' + encodeURIComponent(moduleName)}`;
+      const res = await apiClient.fetchRaw(url, {}, 120000);
       if (!res.ok) {
         const errorText = await res.text();
         throw new Error(`Failed to export: ${res.status} - ${errorText}`);

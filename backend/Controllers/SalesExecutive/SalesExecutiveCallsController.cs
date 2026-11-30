@@ -25,14 +25,17 @@ public class SalesExecutiveCallsController : ControllerBase
     private readonly ICallService _callService;
     private readonly IEmailService _emailService;
     private readonly IOptions<TwilioSettings> _twilioOptions;
+    private readonly IOptions<SmtpSettings> _smtpOptions;
 
     public SalesExecutiveCallsController(
-        ApplicationDbContext context, 
+        ApplicationDbContext context,
         ICurrentUserService currentUser,
         ICallService callService,
         IEmailService emailService,
-        IOptions<TwilioSettings> twilioOptions)
+        IOptions<TwilioSettings> twilioOptions,
+        IOptions<SmtpSettings> smtpOptions)
     {
+        _smtpOptions = smtpOptions;
         _context = context;
         _currentUser = currentUser;
         _callService = callService;
@@ -271,15 +274,21 @@ public class SalesExecutiveCallsController : ControllerBase
     [HttpGet("messaging-channels")]
     public ActionResult<ApiResponse<List<MessagingChannelStatusDto>>> GetMessagingChannels()
     {
+        var smtp = _smtpOptions.Value;
+        var smtpConfigured = !string.IsNullOrWhiteSpace(smtp.Host)
+            && !string.IsNullOrWhiteSpace(smtp.Username)
+            && !string.IsNullOrWhiteSpace(smtp.Password);
         var channels = new List<MessagingChannelStatusDto>
         {
             new MessagingChannelStatusDto
             {
                 Channel = "email",
                 Name = "Email",
-                Configured = true,
-                Provider = "SMTP (smtp.gmail.com)",
-                StatusMessage = "Active and configured via Gmail SMTP."
+                Configured = smtpConfigured,
+                Provider = smtpConfigured ? "SMTP" : "None",
+                StatusMessage = smtpConfigured
+                    ? "Active and configured via SMTP."
+                    : "No SMTP email provider is configured on the backend server."
             },
             new MessagingChannelStatusDto
             {
@@ -901,42 +910,66 @@ public class SalesExecutiveCallsController : ControllerBase
 
         var channel = string.IsNullOrWhiteSpace(dto.Channel) ? "email" : dto.Channel.Trim().ToLowerInvariant();
 
-        var recipientEmail = dto.RecipientEmail?.Trim();
-        var recipientPhone = dto.RecipientPhone?.Trim();
-
-        // If contact details not provided in DTO, attempt lookup via CustomerId or LeadId
-        if (string.IsNullOrWhiteSpace(recipientEmail) || string.IsNullOrWhiteSpace(recipientPhone))
+        // All referenced records must belong to the caller's company.
+        Customer? targetCustomer = null;
+        Lead? targetLead = null;
+        GhlDeal? targetDeal = null;
+        if (dto.CustomerId.HasValue)
         {
-            if (dto.CustomerId.HasValue)
-            {
-                var customer = await _context.Customers.FindAsync(new object[] { dto.CustomerId.Value }, ct);
-                if (customer != null)
-                {
-                    if (string.IsNullOrWhiteSpace(recipientEmail) && !string.IsNullOrWhiteSpace(customer.Email))
-                    {
-                        recipientEmail = customer.Email.Trim();
-                    }
-                    if (string.IsNullOrWhiteSpace(recipientPhone) && !string.IsNullOrWhiteSpace(customer.Phone))
-                    {
-                        recipientPhone = customer.Phone.Trim();
-                    }
-                }
-            }
-            if (dto.LeadId.HasValue)
-            {
-                var lead = await _context.Leads.FindAsync(new object[] { dto.LeadId.Value }, ct);
-                if (lead != null)
-                {
-                    if (string.IsNullOrWhiteSpace(recipientEmail) && !string.IsNullOrWhiteSpace(lead.Email))
-                    {
-                        recipientEmail = lead.Email.Trim();
-                    }
-                    if (string.IsNullOrWhiteSpace(recipientPhone) && !string.IsNullOrWhiteSpace(lead.Phone))
-                    {
-                        recipientPhone = lead.Phone.Trim();
-                    }
-                }
-            }
+            targetCustomer = await _context.Customers.FirstOrDefaultAsync(c => c.Id == dto.CustomerId.Value && c.CompanyId == companyId.Value, ct);
+            if (targetCustomer == null)
+                return NotFound(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("Customer not found."));
+        }
+        if (dto.LeadId.HasValue)
+        {
+            targetLead = await _context.Leads.FirstOrDefaultAsync(l => l.Id == dto.LeadId.Value && l.CompanyId == companyId.Value, ct);
+            if (targetLead == null)
+                return NotFound(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("Lead not found."));
+        }
+        if (dto.DealId.HasValue)
+        {
+            targetDeal = await _context.GhlDeals.FirstOrDefaultAsync(d => d.Id == dto.DealId.Value && d.CompanyId == companyId.Value, ct);
+            if (targetDeal == null)
+                return NotFound(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("Deal not found."));
+        }
+        if (targetCustomer == null && targetLead == null && targetDeal == null)
+            return BadRequest(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("A customer, lead or deal must be specified."));
+        if (targetCustomer == null && targetDeal?.CustomerId != null)
+        {
+            targetCustomer = await _context.Customers.FirstOrDefaultAsync(c => c.Id == targetDeal.CustomerId.Value && c.CompanyId == companyId.Value, ct);
+        }
+
+        // The recipient is always a contact on file: a supplied email/phone must match the record (or be omitted).
+        var knownEmails = new[] { targetCustomer?.Email, targetLead?.Email }
+            .Where(e => !string.IsNullOrWhiteSpace(e)).Select(e => e!.Trim()).ToList();
+        var knownPhones = new[] { targetCustomer?.Phone, targetLead?.Phone }
+            .Where(ph => !string.IsNullOrWhiteSpace(ph)).Select(ph => ph!.Trim()).ToList();
+
+        var recipientEmail = dto.RecipientEmail?.Trim();
+        if (!string.IsNullOrWhiteSpace(recipientEmail))
+        {
+            var match = knownEmails.FirstOrDefault(e => string.Equals(e, recipientEmail, StringComparison.OrdinalIgnoreCase));
+            if (match == null)
+                return BadRequest(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("Recipient email must match the email on file for this contact."));
+            recipientEmail = match;
+        }
+        else
+        {
+            recipientEmail = knownEmails.FirstOrDefault();
+        }
+
+        var recipientPhone = dto.RecipientPhone?.Trim();
+        if (!string.IsNullOrWhiteSpace(recipientPhone))
+        {
+            var norm = backend.Helpers.ContactNormalizer.NormalizePhone(recipientPhone);
+            var match = knownPhones.FirstOrDefault(ph => norm != null && backend.Helpers.ContactNormalizer.NormalizePhone(ph) == norm);
+            if (match == null)
+                return BadRequest(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("Recipient phone must match the phone on file for this contact."));
+            recipientPhone = match;
+        }
+        else
+        {
+            recipientPhone = knownPhones.FirstOrDefault();
         }
 
         bool delivered = false;
@@ -1045,7 +1078,7 @@ public class SalesExecutiveCallsController : ControllerBase
 
         if (dto.CustomerId.HasValue)
         {
-            var customer = await _context.Customers.FindAsync(new object[] { dto.CustomerId.Value }, ct);
+            var customer = targetCustomer;
             if (customer != null)
             {
                 customer.Notes = string.IsNullOrWhiteSpace(customer.Notes)
@@ -1057,7 +1090,7 @@ public class SalesExecutiveCallsController : ControllerBase
 
         if (dto.LeadId.HasValue)
         {
-            var lead = await _context.Leads.FindAsync(new object[] { dto.LeadId.Value }, ct);
+            var lead = targetLead;
             if (lead != null)
             {
                 lead.Notes = string.IsNullOrWhiteSpace(lead.Notes)
@@ -1070,7 +1103,7 @@ public class SalesExecutiveCallsController : ControllerBase
         GhlDeal? deal = null;
         if (dto.DealId.HasValue)
         {
-            deal = await _context.GhlDeals.FindAsync(new object[] { dto.DealId.Value }, ct);
+            deal = targetDeal;
         }
         else if (dto.CustomerId.HasValue)
         {

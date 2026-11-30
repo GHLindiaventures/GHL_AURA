@@ -10902,11 +10902,11 @@ Scheme and of the Investment Manager  Within 180 (one hundred and eighty) days
 from the close of the financial ye ar 
  
  
-=== SOURCE: NexusSales Internal Documentation ===
+=== SOURCE: GHL AURA Internal Documentation ===
 Title: Reports Page
-Description: Overview of the Reports page in the NexusSales App
+Description: Overview of the Reports page in the GHL AURA App
 
-The Reports page in NexusSales provides a comprehensive dashboard for tracking team performance, sales metrics, and pipeline velocity. 
+The Reports page in GHL AURA provides a comprehensive dashboard for tracking team performance, sales metrics, and pipeline velocity. 
 
 It is divided into several key sections:
 1. Top-line Metrics: Displays Total Leads, Pipeline Closed Value (won deals), overall Lead Conversion Rate, and total pending Follow-ups.

@@ -143,40 +143,58 @@ public class SupportTicketsController : ControllerBase
             _ => reporterRole
         };
 
-        var maxId = await _context.PlatformTickets.MaxAsync(t => (int?)t.Id, ct) ?? 0;
-        var ticketNumber = $"INC-{DateTime.UtcNow.Year}-{1001 + maxId}";
-
-        var ticket = new PlatformTicket
+        PlatformTicket? ticket = null;
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            TicketNumber = ticketNumber,
-            Title = req.Title.Trim(),
-            Description = req.Description.Trim(),
-            Category = string.IsNullOrWhiteSpace(req.Category) ? "Tenant Operational" : req.Category.Trim(),
-            Priority = string.IsNullOrWhiteSpace(req.Priority) ? "medium" : req.Priority.Trim().ToLowerInvariant(),
-            Status = "open",
-            TenantId = companyId,
-            TenantName = tenantName,
-            TenantSlug = tenantSlug,
-            ReportedByName = $"{reporterName} ({roleFormatted})",
-            ReportedByEmail = reporterEmail,
-            AssignedToName = "Platform Operations",
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow,
-            Timeline = new List<PlatformTicketEvent>
-            {
-                new()
-                {
-                    AuthorName = $"{reporterName} ({roleFormatted})",
-                    AuthorEmail = reporterEmail,
-                    Message = $"Support ticket {ticketNumber} submitted by {reporterName} ({roleFormatted}) from {tenantName ?? "Company"}.",
-                    Type = "system_alert",
-                    CreatedAt = DateTime.UtcNow
-                }
-            }
-        };
+            var maxId = await _context.PlatformTickets.MaxAsync(t => (int?)t.Id, ct) ?? 0;
+            var ticketNumber = $"INC-{DateTime.UtcNow.Year}-{1001 + maxId + attempt}";
 
-        _context.PlatformTickets.Add(ticket);
-        await _context.SaveChangesAsync(ct);
+            ticket = new PlatformTicket
+            {
+                TicketNumber = ticketNumber,
+                Title = req.Title.Trim(),
+                Description = req.Description.Trim(),
+                Category = string.IsNullOrWhiteSpace(req.Category) ? "Tenant Operational" : req.Category.Trim(),
+                Priority = string.IsNullOrWhiteSpace(req.Priority) ? "medium" : req.Priority.Trim().ToLowerInvariant(),
+                Status = "open",
+                TenantId = companyId,
+                TenantName = tenantName,
+                TenantSlug = tenantSlug,
+                ReportedByName = $"{reporterName} ({roleFormatted})",
+                ReportedByEmail = reporterEmail,
+                AssignedToName = "Platform Operations",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow,
+                Timeline = new List<PlatformTicketEvent>
+                {
+                    new()
+                    {
+                        AuthorName = $"{reporterName} ({roleFormatted})",
+                        AuthorEmail = reporterEmail,
+                        Message = $"Support ticket {ticketNumber} submitted by {reporterName} ({roleFormatted}) from {tenantName ?? "Company"}.",
+                        Type = "system_alert",
+                        CreatedAt = DateTime.UtcNow
+                    }
+                }
+            };
+
+            _context.PlatformTickets.Add(ticket);
+            try
+            {
+                await _context.SaveChangesAsync(ct);
+                break;
+            }
+            catch (DbUpdateException ex) when (attempt < 2 && IsUniqueViolation(ex))
+            {
+                _context.ChangeTracker.Clear();
+                ticket = null;
+            }
+        }
+
+        if (ticket == null)
+        {
+            return Conflict(ApiResponse<PlatformTicketDto>.FailureResult("Could not allocate a unique ticket number. Please try again."));
+        }
 
         _context.AuditLogs.Add(new AuditLog
         {
@@ -376,5 +394,15 @@ public class SupportTicketsController : ControllerBase
                 CreatedAt = e.CreatedAt
             }).ToList() ?? new List<TicketTimelineEventDto>()
         };
+    }
+
+    private static bool IsUniqueViolation(DbUpdateException ex)
+    {
+        for (Exception? e = ex; e != null; e = e.InnerException)
+        {
+            if (e is Npgsql.PostgresException pg && pg.SqlState == "23505")
+                return true;
+        }
+        return false;
     }
 }

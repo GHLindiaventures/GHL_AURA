@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { CheckCircle2, AlertCircle, Info, AlertTriangle, X } from 'lucide-react';
 import { getSecureRandomId } from '../utils/crypto';
+import { SESSION_EXPIRED_MESSAGE } from '../services/apiClient';
 import './ToastContext.css';
 
 export type ToastType = 'success' | 'error' | 'info' | 'warning';
@@ -49,6 +50,8 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const addToast = useCallback((message: string, type: ToastType = 'info', duration = 3500) => {
+    // A 401 (UnauthorizedError) already redirects to login; don't stack "session expired" error toasts.
+    if (type === 'error' && typeof message === 'string' && message.includes(SESSION_EXPIRED_MESSAGE)) return;
     const id = getSecureRandomId('toast');
     const item: ToastItem = { id, message, type, duration };
 

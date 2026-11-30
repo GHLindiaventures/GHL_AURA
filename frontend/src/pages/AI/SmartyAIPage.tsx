@@ -23,7 +23,7 @@ export const SmartyAIPage: React.FC = () => {
     ? 'Hi! I am **Smarty AI**, your personal sales assistant.\n\nI can help you review your assigned leads, upcoming follow-ups, calls, customer conversions, and GHL products. Let me know what you need!'
     : isIrm
     ? 'Hi! I am **Smarty AI**, your investor relations assistant.\n\nI can help you manage your investor portfolio, track active opportunities & deals, view upcoming consultations, and verify KYC statuses. How can I assist you today?'
-    : 'Hi! I am **Smarty AI**, your built-in assistant for NexusSales.\n\nI can help you view and manage company leads, team follow-ups, customers, deals, investors, and reports. Let me know what you\'d like to do today!';
+    : 'Hi! I am **Smarty AI**, your built-in assistant for GHL AURA.\n\nI can help you view and manage company leads, team follow-ups, customers, deals, investors, and reports. Let me know what you\'d like to do today!';
 
   const suggestions = isSalesExec
     ? [

@@ -757,10 +757,10 @@ export const CustomersPage: React.FC = () => {
           assignedIrmAt: new Date().toISOString(),
         },
       };
-      storageService.saveLead(handedOver);
       if (!isMockMode()) {
-        await apiSaveLead(handedOver).catch(console.error);
+        await apiSaveLead(handedOver);
       }
+      storageService.saveLead(handedOver);
     }
     window.dispatchEvent(new Event('nexus_storage_updated'));
   };
@@ -786,25 +786,30 @@ export const CustomersPage: React.FC = () => {
         };
         if (!updated.isLeadRecord) {
           toUpdate.push(updated);
-          storageService.saveCustomer?.(updated);
         }
         toHandover.push({ customer: updated, irmId: selectedIrm.id, irmName: selectedIrm.name });
         assignedCount++;
       }
     });
 
-    if (!isMockMode()) {
-      for (const u of toUpdate) {
-        await apiSaveCustomer(u).catch(console.error);
+    try {
+      if (!isMockMode()) {
+        for (const u of toUpdate) {
+          await apiSaveCustomer(u);
+        }
       }
-    }
-    await handoverLeadsToIrm(toHandover);
+      toUpdate.forEach(u => storageService.saveCustomer?.(u));
+      await handoverLeadsToIrm(toHandover);
 
-    setIsManualModalOpen(false);
-    setIsAssignMode(false);
-    setSelectedCustomerIds(new Set());
-    loadData();
-    showToast(`Successfully assigned ${assignedCount} customer(s) to ${selectedIrm.name}!`);
+      setIsManualModalOpen(false);
+      setIsAssignMode(false);
+      setSelectedCustomerIds(new Set());
+      loadData();
+      showToast(`Successfully assigned ${assignedCount} customer(s) to ${selectedIrm.name}!`);
+    } catch (err: any) {
+      console.error('Failed to assign customers:', err);
+      showToast(err?.message || 'Failed to assign customer(s). Please try again.');
+    }
   };
 
   const handleConfirmAutoAssignment = async () => {
@@ -825,26 +830,31 @@ export const CustomersPage: React.FC = () => {
         };
         if (!updated.isLeadRecord) {
           toUpdate.push(updated);
-          storageService.saveCustomer?.(updated);
         }
         toHandover.push({ customer: updated, irmId: rec.recommendedIrmId, irmName: rec.recommendedIrmName });
         assignedCount++;
       }
     });
 
-    if (!isMockMode()) {
-      for (const u of toUpdate) {
-        await apiSaveCustomer(u).catch(console.error);
+    try {
+      if (!isMockMode()) {
+        for (const u of toUpdate) {
+          await apiSaveCustomer(u);
+        }
       }
-    }
-    await handoverLeadsToIrm(toHandover);
+      toUpdate.forEach(u => storageService.saveCustomer?.(u));
+      await handoverLeadsToIrm(toHandover);
 
-    setIsAutoPreviewModalOpen(false);
-    setIsAssignMode(false);
-    setSelectedCustomerIds(new Set());
-    setAutoRecommendations([]);
-    loadData();
-    showToast(`Successfully confirmed auto-assignment for ${assignedCount} customer(s)!`);
+      setIsAutoPreviewModalOpen(false);
+      setIsAssignMode(false);
+      setSelectedCustomerIds(new Set());
+      setAutoRecommendations([]);
+      loadData();
+      showToast(`Successfully confirmed auto-assignment for ${assignedCount} customer(s)!`);
+    } catch (err: any) {
+      console.error('Failed to auto-assign customers:', err);
+      showToast(err?.message || 'Failed to confirm auto-assignment. Please try again.');
+    }
   };
 
   const handleUpdateSingleRecommendation = (customerId: string, newIrmId: string) => {
@@ -1891,8 +1901,14 @@ export const CustomersPage: React.FC = () => {
 
                         <button
                           className="btn btn-secondary btn-sm"
-                          onClick={() => {
-                            apiSaveFollowup({ ...f, status: 'Completed' }).then(loadData).catch(console.error);
+                          onClick={async () => {
+                            try {
+                              await apiSaveFollowup({ ...f, status: 'Completed' });
+                              loadData();
+                            } catch (err: any) {
+                              console.error('Failed to mark follow-up done:', err);
+                              showToast(err?.message || 'Failed to mark follow-up as done.');
+                            }
                           }}
                         >
                           Mark Done

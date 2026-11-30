@@ -4,6 +4,7 @@ using backend.DTOs.Common;
 using backend.DTOs.Jamin;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace backend.Controllers;
@@ -15,6 +16,7 @@ namespace backend.Controllers;
 [ApiController]
 [Route("api/public/document-pack")]
 [AllowAnonymous]
+[EnableRateLimiting("public")]
 public class PublicDocumentPackController : ControllerBase
 {
     private readonly ApplicationDbContext _db;

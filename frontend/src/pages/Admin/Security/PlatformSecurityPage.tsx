@@ -548,7 +548,7 @@ export const PlatformSecurityPage: React.FC = () => {
                         </div>
                       </td>
                       <td>
-                        <span style={{ fontFamily: 'monospace', color: '#93c5fd' }}>{sess.ipAddress || '127.0.0.1'}</span>
+                        <span style={{ fontFamily: 'monospace', color: '#93c5fd' }}>{sess.ipAddress || 'Unknown'}</span>
                       </td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#94a3b8' }}>

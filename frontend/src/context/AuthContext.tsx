@@ -341,25 +341,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const revalidateSession = async (force: boolean = false) => {
     if (!userRef.current) return;
-    if (isMockMode()) {
-      try {
-        const storedRoles = localStorage.getItem('nexus_platform_roles');
-        if (storedRoles && userRef.current?.role?.code) {
-          const roles = JSON.parse(storedRoles);
-          const currentRole = roles[userRef.current.role.code];
-          if (currentRole && currentRole.permissions) {
-            setUser(prev => prev ? {
-              ...prev,
-              role: {
-                ...prev.role,
-                permissions: currentRole.permissions,
-              }
-            } : null);
-          }
-        }
-      } catch {}
-      return;
-    }
     if (isRevalidatingRef.current && !force) return;
     const token = getAuthToken();
     if (!token || isJwtExpired(token)) {

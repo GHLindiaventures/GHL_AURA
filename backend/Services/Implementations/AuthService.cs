@@ -12,6 +12,7 @@ using backend.Models.Enums;
 using backend.Repositories.Interfaces;
 using backend.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 
 namespace backend.Services.Implementations;
@@ -27,6 +28,24 @@ public class AuthService : IAuthService
     private readonly IOptionsMonitor<SmtpSettings> _smtpOptions;
     private readonly ITotpService _totpService;
     private readonly IMfaService _mfaService;
+    private readonly IMemoryCache _cache;
+
+    private const int MaxFailedAttempts = 5;
+    private static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
+    private const string LockoutMessage = "Too many failed sign-in attempts. Please try again in 15 minutes.";
+
+    // Well-known demo/seed passwords. A successful login with one of these is never allowed to proceed.
+    private static readonly HashSet<string> KnownDefaultPasswords = new(StringComparer.Ordinal)
+    {
+        "Password@123",
+        "password@123",
+        "Password123",
+        "Password123!",
+        "Admin@123",
+        "admin@123",
+        "Nexus@123"
+    };
 
     public AuthService(
         IUserRepository userRepository,
@@ -37,8 +56,10 @@ public class AuthService : IAuthService
         IEmailService emailService,
         IOptionsMonitor<SmtpSettings> smtpOptions,
         ITotpService totpService,
-        IMfaService mfaService)
+        IMfaService mfaService,
+        IMemoryCache cache)
     {
+        _cache = cache;
         _userRepository = userRepository;
         _jwtService = jwtService;
         _logger = logger;
@@ -59,59 +80,22 @@ public class AuthService : IAuthService
         var normalizedEmail = request.Email?.Trim().ToLowerInvariant() ?? string.Empty;
         var user = await _userRepository.GetByEmailAsync(normalizedEmail, cancellationToken);
 
-        // Fallback for demo IRM user if not present in DB
-        if (user == null && (normalizedEmail == "dhinakaran@ghlindiaventures.com" || normalizedEmail == "rohan.varma@ghlindiatrust.com"))
+        // Brute-force protection: per-email lockout after repeated failures (in-process cache, no schema change)
+        if (IsLockedOut(normalizedEmail))
         {
-            if (!PasswordHasher.VerifyPassword(request.Password, "$2a$11$z2c3Nc1pe7Tqmxj6Rm15NOt8vuAyyKfqzGtBKpiFU2NcPZxsjt5p."))
-            {
-                _logger.LogWarning("Failed login attempt for demo IRM: {Email}", request.Email);
-                return ApiResponse<LoginResponseDto>.FailureResult("Invalid email or password.");
-            }
-
-            var ghlTenant = await _context.Tenants.FirstOrDefaultAsync(t => t.Id == 1, cancellationToken);
-            var irmUser = new User
-            {
-                Id = 5,
-                Name = "Dhinakaran",
-                Email = "dhinakaran@ghlindiaventures.com",
-                Phone = "+91 98110 77889",
-                Role = new Role
-                {
-                    Id = 4,
-                    Name = "IRM",
-                    Code = "irm",
-                    Permissions = new List<string>
-                    {
-                        "leads.view", "leads.create", "leads.update", "leads.convert",
-                        "customers.view", "customers.create", "customers.update",
-                        "followups.view", "followups.create", "followups.update",
-                        "investors.view", "investors.create", "investors.update",
-                        "consultations.view", "consultations.create", "consultations.update",
-                        "opportunities.view", "opportunities.create", "opportunities.update",
-                        "deals.view", "deals.create", "deals.update",
-                        "kyc.view", "kyc.approve",
-                        "calls.make", "calls.receive", "calls.view",
-                        "reports.view", "chat.view", "chat.send"
-                    }
-                },
-                CompanyId = 1,
-                Company = ghlTenant,
-                Status = UserStatus.Active
-            };
-
-            var irmToken = _jwtService.GenerateToken(irmUser);
-            var irmResponse = new LoginResponseDto
-            {
-                Token = irmToken,
-                User = MapToUserDto(irmUser),
-                Tenant = ghlTenant != null ? MapToTenantDto(ghlTenant) : null
-            };
-            return ApiResponse<LoginResponseDto>.SuccessResult(irmResponse, "Login successful");
+            _logger.LogWarning("Login attempt for locked-out email: {Email} from IP: {Ip}", normalizedEmail, ipAddress);
+            return ApiResponse<LoginResponseDto>.FailureResult(LockoutMessage);
         }
 
-        // Security practice: prevent email enumeration & verify password
-        if (user == null || !PasswordHasher.VerifyPassword(request.Password, user.PasswordHash))
+        // Security practice: prevent email enumeration & verify password.
+        // When the user does not exist we still run a BCrypt verification so response timing is comparable.
+        var passwordValid = user != null
+            ? PasswordHasher.VerifyPassword(request.Password ?? string.Empty, user.PasswordHash)
+            : PasswordHasher.VerifyAgainstDummy(request.Password);
+
+        if (user == null || !passwordValid)
         {
+            var nowLocked = RegisterFailedAttempt(normalizedEmail);
             _logger.LogWarning("Failed login attempt for email: {Email} from IP: {Ip}", request.Email, ipAddress);
             _context.SecurityEvents.Add(new SecurityEvent
             {
@@ -123,7 +107,49 @@ public class AuthService : IAuthService
                 Timestamp = DateTime.UtcNow
             });
             await _context.SaveChangesAsync(cancellationToken);
-            return ApiResponse<LoginResponseDto>.FailureResult("Invalid email or password.");
+            return ApiResponse<LoginResponseDto>.FailureResult(nowLocked ? LockoutMessage : "Invalid email or password.");
+        }
+
+        ClearFailedAttempts(normalizedEmail);
+
+        // Accounts still using a well-known seeded/demo default password must not be usable.
+        // No token is issued: the account is flagged MustChangePassword and a reset link is emailed
+        // through the standard forgot-password flow.
+        if (IsKnownDefaultPassword(request.Password))
+        {
+            user.MustChangePassword = true;
+            user.UpdatedAt = DateTime.UtcNow;
+            if (user.Status == UserStatus.Invited)
+            {
+                // Invited users are activated on first successful login anyway; activating here lets
+                // the reset link (which only targets active accounts) reach the account's owner.
+                user.Status = UserStatus.Active;
+            }
+            _context.SecurityEvents.Add(new SecurityEvent
+            {
+                EventType = "LOGIN_BLOCKED_DEFAULT_PASSWORD",
+                Severity = "WARNING",
+                Description = $"Login blocked for {user.Email}: account uses a well-known default password. Password reset required.",
+                IpAddress = string.IsNullOrWhiteSpace(ipAddress) ? "127.0.0.1" : ipAddress,
+                UserEmail = user.Email,
+                UserId = user.Id,
+                Timestamp = DateTime.UtcNow
+            });
+            await _context.SaveChangesAsync(cancellationToken);
+            _logger.LogWarning("Login blocked for {Email}: well-known default password in use; password reset required.", user.Email);
+
+            try
+            {
+                await ForgotPasswordAsync(new ForgotPasswordDto { Email = user.Email }, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to dispatch mandatory password reset for {Email}", user.Email);
+            }
+
+            return ApiResponse<LoginResponseDto>.FailureResult(
+                "For security reasons this account's password must be changed before you can sign in. " +
+                "If your email is registered, a password reset link has been sent to it. You can also use 'Forgot password'.");
         }
 
         if (user.Status == UserStatus.Disabled)
@@ -450,6 +476,49 @@ public class AuthService : IAuthService
         if (user == null || user.Status != UserStatus.Active) return ApiResponse<LoginResponseDto>.FailureResult("Your account has been suspended or is inactive.");
         return ApiResponse<LoginResponseDto>.SuccessResult(new LoginResponseDto { User = MapToUserDto(user), Tenant = user.Company == null ? null : MapToTenantDto(user.Company) }, "Current user loaded");
     }
+
+    private sealed class FailedLoginCounter
+    {
+        public int Count;
+    }
+
+    private static string FailKey(string email) => $"auth:login-fail:{email}";
+    private static string LockKey(string email) => $"auth:login-lock:{email}";
+
+    private bool IsLockedOut(string normalizedEmail)
+        => !string.IsNullOrEmpty(normalizedEmail) && _cache.TryGetValue(LockKey(normalizedEmail), out _);
+
+    /// <summary>Records a failed attempt; returns true when this attempt triggered a lockout.</summary>
+    private bool RegisterFailedAttempt(string normalizedEmail)
+    {
+        if (string.IsNullOrEmpty(normalizedEmail)) return false;
+
+        var counter = _cache.GetOrCreate(FailKey(normalizedEmail), entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = FailureWindow;
+            return new FailedLoginCounter();
+        })!;
+
+        var count = Interlocked.Increment(ref counter.Count);
+        if (count >= MaxFailedAttempts)
+        {
+            _cache.Set(LockKey(normalizedEmail), true, LockoutDuration);
+            _cache.Remove(FailKey(normalizedEmail));
+            _logger.LogWarning("Account sign-in locked for {Email} for {Minutes} minutes after {Count} failed attempts.",
+                normalizedEmail, LockoutDuration.TotalMinutes, count);
+            return true;
+        }
+        return false;
+    }
+
+    private void ClearFailedAttempts(string normalizedEmail)
+    {
+        if (string.IsNullOrEmpty(normalizedEmail)) return;
+        _cache.Remove(FailKey(normalizedEmail));
+    }
+
+    private static bool IsKnownDefaultPassword(string? password)
+        => !string.IsNullOrEmpty(password) && KnownDefaultPasswords.Contains(password);
 
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 

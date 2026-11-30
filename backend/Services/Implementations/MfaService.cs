@@ -109,7 +109,7 @@ public class MfaService : IMfaService
 
         // 1. Generate standard RFC 6238 Base32 secret
         var plainSecret = _totpService.GenerateSecret();
-        var qrCodeUri = _totpService.GenerateQrCodeUri(user.Email, plainSecret, "NexusSales Platform");
+        var qrCodeUri = _totpService.GenerateQrCodeUri(user.Email, plainSecret, "GHL AURA");
 
         // 2. Encrypt secret at rest before persisting
         var encryptedSecret = _encryptionService.EncryptSecret(plainSecret);

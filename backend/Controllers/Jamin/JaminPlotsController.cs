@@ -6,6 +6,7 @@ using backend.Models.Entities;
 using backend.Services.Implementations.Jamin;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace backend.Controllers.Jamin;
@@ -215,8 +216,40 @@ public class JaminPlotsController : JaminTenantControllerBase
         return new HoldActor(User.GetUserId(), string.IsNullOrWhiteSpace(name) ? "Staff" : name, IsAdminUser);
     }
 
+    private const string PlotRaceMessage = "Plot was just held/booked by someone else. Please refresh and try again.";
+
+    /// <summary>
+    /// Runs a plot mutation inside a retriable SERIALIZABLE transaction, the same pattern
+    /// JaminBookingsController uses. Serialization failures / unique violations become 409.
+    /// The body re-reads the plot inside the transaction, so status checks are not stale.
+    /// The transaction is committed only when the body returns a 2xx result.
+    /// </summary>
+    private async Task<IActionResult> InPlotTransactionAsync(Func<Task<IActionResult>> body, CancellationToken ct)
+    {
+        var strategy = _db.Database.CreateExecutionStrategy();
+        try
+        {
+            return await strategy.ExecuteAsync<IActionResult>(async () =>
+            {
+                _db.ChangeTracker.Clear();
+                await using var tx = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+                var result = await body();
+                if (result is IStatusCodeActionResult { StatusCode: >= 200 and < 300 })
+                    await tx.CommitAsync(ct);
+                else
+                    await tx.RollbackAsync(ct);
+                return result;
+            });
+        }
+        catch (Exception ex) when (IsConcurrencyConflict(ex))
+        {
+            _db.ChangeTracker.Clear();
+            return Conflict(ApiResponse<JaminPlotResponseDto>.FailureResult(PlotRaceMessage));
+        }
+    }
+
     [HttpPost("{id:int}/hold")]
-    public async Task<IActionResult> HoldPlot(int id, [FromBody] HoldPlotRequestDto dto, CancellationToken ct)
+    public Task<IActionResult> HoldPlot(int id, [FromBody] HoldPlotRequestDto dto, CancellationToken ct) => InPlotTransactionAsync(async () =>
     {
         var plot = await _db.JaminPlots.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == JaminCompanyId, ct);
         if (plot == null) return NotFound(ApiResponse<JaminPlotResponseDto>.FailureResult("Plot not found."));
@@ -234,31 +267,39 @@ public class JaminPlotsController : JaminTenantControllerBase
         if (holdProject != null) await RecalculateInventoryAsync(holdProject, ct);
         await _db.SaveChangesAsync(ct);
         return Ok(ApiResponse<JaminPlotResponseDto>.SuccessResult(ToDto(plot), "Plot placed on hold."));
-    }
+    }, ct);
 
     /// <summary>Extend or change a hold's expiry (responsible agent or admin).</summary>
     [HttpPost("{id:int}/hold/extend")]
     public async Task<IActionResult> ExtendHold(int id, [FromBody] ExtendHoldRequestDto dto, CancellationToken ct)
     {
-        var plot = await _db.JaminPlots.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == JaminCompanyId, ct);
-        if (plot == null) return NotFound(ApiResponse<JaminPlotResponseDto>.FailureResult("Plot not found."));
-        var now = DateTime.UtcNow;
-        if (await JaminHoldLedger.ExpireIfDueAsync(_db, plot, now, ct))
+        var expired = false;
+        var result = await InPlotTransactionAsync(async () =>
         {
+            expired = false;
+            var plot = await _db.JaminPlots.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == JaminCompanyId, ct);
+            if (plot == null) return NotFound(ApiResponse<JaminPlotResponseDto>.FailureResult("Plot not found."));
+            var now = DateTime.UtcNow;
+            if (await JaminHoldLedger.ExpireIfDueAsync(_db, plot, now, ct))
+            {
+                // Persist the expiry (committed as a 2xx inner result) and then report the conflict.
+                await _db.SaveChangesAsync(ct);
+                expired = true;
+                return Ok(null);
+            }
+            var error = await JaminHoldLedger.ExtendAsync(_db, plot, dto, Actor(), now, ct);
+            if (error != null)
+                return error.StartsWith("Only the agent") ? StatusCode(403, ApiResponse<JaminPlotResponseDto>.FailureResult(error))
+                    : BadRequest(ApiResponse<JaminPlotResponseDto>.FailureResult(error));
             await _db.SaveChangesAsync(ct);
-            return Conflict(ApiResponse<JaminPlotResponseDto>.FailureResult("This hold has already expired."));
-        }
-        var error = await JaminHoldLedger.ExtendAsync(_db, plot, dto, Actor(), now, ct);
-        if (error != null)
-            return error.StartsWith("Only the agent") ? StatusCode(403, ApiResponse<JaminPlotResponseDto>.FailureResult(error))
-                : BadRequest(ApiResponse<JaminPlotResponseDto>.FailureResult(error));
-        await _db.SaveChangesAsync(ct);
-        return Ok(ApiResponse<JaminPlotResponseDto>.SuccessResult(ToDto(plot), "Hold updated."));
+            return Ok(ApiResponse<JaminPlotResponseDto>.SuccessResult(ToDto(plot), "Hold updated."));
+        }, ct);
+        return expired ? Conflict(ApiResponse<JaminPlotResponseDto>.FailureResult("This hold has already expired.")) : result;
     }
 
     /// <summary>Finance / admin verifies or rejects the hold payment.</summary>
     [HttpPost("{id:int}/hold/verify-payment")]
-    public async Task<IActionResult> VerifyHoldPayment(int id, [FromBody] VerifyHoldPaymentRequestDto dto, CancellationToken ct)
+    public Task<IActionResult> VerifyHoldPayment(int id, [FromBody] VerifyHoldPaymentRequestDto dto, CancellationToken ct) => InPlotTransactionAsync(async () =>
     {
         var plot = await _db.JaminPlots.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == JaminCompanyId, ct);
         if (plot == null) return NotFound(ApiResponse<JaminPlotResponseDto>.FailureResult("Plot not found."));
@@ -268,7 +309,7 @@ public class JaminPlotsController : JaminTenantControllerBase
                 : BadRequest(ApiResponse<JaminPlotResponseDto>.FailureResult(error));
         await _db.SaveChangesAsync(ct);
         return Ok(ApiResponse<JaminPlotResponseDto>.SuccessResult(ToDto(plot), dto.Approve ? "Hold payment verified." : "Hold payment rejected."));
-    }
+    }, ct);
 
     /// <summary>Every hold this plot has had, with payment details and a timeline of each.</summary>
     [HttpGet("{id:int}/hold-history")]
@@ -286,11 +327,8 @@ public class JaminPlotsController : JaminTenantControllerBase
         var currentUserName = User.GetUserName();
         if (string.IsNullOrWhiteSpace(currentUserName)) currentUserName = "Staff";
 
-        var strategy = _db.Database.CreateExecutionStrategy();
-        return await strategy.ExecuteAsync<IActionResult>(async () =>
+        return await InPlotTransactionAsync(async () =>
         {
-            await using var tx = await _db.Database.BeginTransactionAsync(ct);
-
             var plot = await _db.JaminPlots.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == companyId, ct);
             if (plot == null) return NotFound(ApiResponse<JaminPlotResponseDto>.FailureResult("Plot not found."));
             if (plot.Status != "Hold") return Conflict(ApiResponse<JaminPlotResponseDto>.FailureResult("Plot is not on hold."));
@@ -318,10 +356,9 @@ public class JaminPlotsController : JaminTenantControllerBase
             if (releaseProject != null) await RecalculateInventoryAsync(releaseProject, ct);
 
             await _db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
 
             return Ok(ApiResponse<JaminPlotResponseDto>.SuccessResult(ToDto(plot), "Plot hold released and reservation updated."));
-        });
+        }, ct);
     }
 
     [HttpDelete("{id:int}")]
@@ -331,10 +368,17 @@ public class JaminPlotsController : JaminTenantControllerBase
         var plot = await _db.JaminPlots.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == JaminCompanyId, ct);
         if (plot == null) return NotFound(ApiResponse<bool>.FailureResult("Plot not found."));
 
-        var hasActiveBookings = await _db.JaminBookings.AnyAsync(b => b.PlotId == id && b.Status != "Cancelled", ct);
-        if (hasActiveBookings)
+        // Bookings and holds (with their payment records) are financial history: a plot that has
+        // ever been held or booked cannot be deleted, because deletion would cascade them away.
+        var hasBookings = await _db.JaminBookings.AnyAsync(b => b.PlotId == id && b.CompanyId == JaminCompanyId, ct);
+        if (hasBookings)
         {
-            return Conflict(ApiResponse<bool>.FailureResult("Cannot delete plot with active bookings. Cancel or complete the booking first."));
+            return Conflict(ApiResponse<bool>.FailureResult("Cannot delete a plot that has bookings (including cancelled ones). Mark it unavailable instead."));
+        }
+        var hasHolds = await _db.JaminPlotHolds.AnyAsync(h => h.PlotId == id, ct);
+        if (hasHolds)
+        {
+            return Conflict(ApiResponse<bool>.FailureResult("Cannot delete a plot that has hold history (holds and their payment records are kept). Mark it unavailable instead."));
         }
 
         var project = await _db.JaminProjects.FirstOrDefaultAsync(p => p.Id == plot.ProjectId && p.CompanyId == plot.CompanyId, ct);

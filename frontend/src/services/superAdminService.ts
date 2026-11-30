@@ -30,11 +30,9 @@ import {
 import { DEFAULT_TENANTS } from '../constants/defaultTenants';
 import { SYSTEM_ROLES } from '../constants/roles';
 import { FEATURES } from '../constants/features';
-import { apiClient, ApiResponse, PagedResult } from './apiClient';
-import { isMockMode } from '../config/environment';
+import { apiClient, ApiResponse, PagedResult, saveBlobAs } from './apiClient';
 import { storageService } from './storageService';
 import { getSecureRandomInt } from '../utils/crypto';
-import { getAuthHeaders } from '../utils/authHeaders';
 
 // Storage Keys
 const STORAGE_KEYS = {
@@ -305,109 +303,6 @@ export class SuperAdminService {
     await this.fetchTenantsFromApi();
     notifyAdminStorageUpdated();
     return res?.data ?? true;
-  }
-
-  createTenant(
-    tenantData: Partial<Tenant>,
-    adminUserData?: { name: string; email: string; phone?: string; password?: string },
-    didData?: { phoneNumber?: string; routingStrategy?: string }
-  ): Tenant {
-    this.createTenantApi(tenantData, adminUserData, didData).catch(err => {
-      console.error('Async createTenantApi error:', err);
-    });
-
-    const tenants = this.getTenants();
-    const cleanSlug = (tenantData.slug || tenantData.name || 'tenant')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '');
-
-    const newId = String(Date.now());
-    const newTenant: Tenant = {
-      id: newId,
-      name: tenantData.name || 'New Organization',
-      slug: cleanSlug || `tenant-${Date.now().toString().slice(-4)}`,
-      brandColor: tenantData.brandColor || '#8b5cf6',
-      tagline: tenantData.tagline || 'Enterprise Sales Organization',
-      enabledFeatures: tenantData.enabledFeatures || [
-        FEATURES.LEADS,
-        FEATURES.CUSTOMERS,
-        FEATURES.DEALS,
-        FEATURES.CALLS,
-        FEATURES.REPORTS,
-      ],
-      timezone: tenantData.timezone || 'Asia/Kolkata (IST)',
-      currency: tenantData.currency || '₹ INR',
-      businessHours: tenantData.businessHours || '09:30 AM - 06:30 PM IST',
-      industry: tenantData.industry || 'Commercial Real Estate',
-      legalName: tenantData.legalName || tenantData.name,
-      status: (tenantData.status as any) || 'Active',
-      subscriptionPlan: tenantData.subscriptionPlan || 'Starter CRM Tier',
-      callEnabled: true,
-      recordingEnabled: true,
-      transcriptionEnabled: true,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      ...tenantData,
-    };
-
-    tenants.push(newTenant);
-    localStorage.setItem(STORAGE_KEYS.TENANTS, JSON.stringify(tenants));
-    notifyAdminStorageUpdated();
-    return newTenant;
-  }
-
-  updateTenant(tenant: Tenant): Tenant {
-    this.updateTenantApi(tenant).catch(err => {
-      console.error('Async updateTenantApi error:', err);
-    });
-
-    const tenants = this.getTenants();
-    const idx = tenants.findIndex(t => t.id === tenant.id);
-    const updated: Tenant = {
-      ...tenant,
-      updatedAt: new Date().toISOString(),
-    };
-
-    if (idx >= 0) {
-      tenants[idx] = updated;
-    } else {
-      tenants.push(updated);
-    }
-
-    localStorage.setItem(STORAGE_KEYS.TENANTS, JSON.stringify(tenants));
-    notifyAdminStorageUpdated();
-    return updated;
-  }
-
-  toggleTenantStatus(id: string, status: 'Active' | 'Inactive' | 'Suspended'): Tenant | undefined {
-    this.toggleTenantStatusApi(id, status).catch(err => {
-      console.error('Async toggleTenantStatusApi error:', err);
-    });
-
-    const tenants = this.getTenants();
-    const tenant = tenants.find(t => t.id === id);
-    if (!tenant) return undefined;
-
-    tenant.status = status;
-    tenant.updatedAt = new Date().toISOString();
-    localStorage.setItem(STORAGE_KEYS.TENANTS, JSON.stringify(tenants));
-    notifyAdminStorageUpdated();
-    return tenant;
-  }
-
-  deleteTenant(id: string): boolean {
-    this.deleteTenantApi(id).catch(err => {
-      console.error('Async deleteTenantApi error:', err);
-    });
-
-    const tenants = this.getTenants();
-    const target = tenants.find(t => t.id === id);
-    if (!target) return false;
-
-    const filtered = tenants.filter(t => t.id !== id);
-    localStorage.setItem(STORAGE_KEYS.TENANTS, JSON.stringify(filtered));
-    notifyAdminStorageUpdated();
-    return true;
   }
 
   /**
@@ -936,39 +831,11 @@ export class SuperAdminService {
     return updated;
   }
 
-  toggleUserStatus(id: string, status: 'Active' | 'Invited' | 'Disabled'): User | undefined {
-    const users = this.getUsers();
-    const user = users.find(u => u.id === id);
-    if (!user) return undefined;
-
-    const prev = user.status;
-    user.status = status;
-    user.updatedAt = new Date().toISOString();
-
-    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
-
-    this.addAuditLog({
-      action: 'STATUS_CHANGE',
-      entityType: 'User',
-      entityId: id,
-      companyId: user.companyId,
-      companyName: user.companyName,
-      details: `User status for "${user.name}" changed from ${prev} to ${status}.`,
-      module: 'Users',
-      status: 'success',
-      beforeValue: { status: prev },
-      afterValue: { status },
-    });
-
-    notifyAdminStorageUpdated();
-    return user;
-  }
-
   resetUserPassword(id: string, newPassword?: string): { success: boolean; tempPassword?: string } {
     const user = this.getUserById(id);
     if (!user) return { success: false };
 
-    const generatedPassword = newPassword || `Nexus#${getSecureRandomInt(100000, 999999)}`;
+    const generatedPassword = newPassword || `GHLAura#${getSecureRandomInt(100000, 999999)}`;
 
     this.addAuditLog({
       action: 'RESET_PASSWORD',
@@ -983,33 +850,6 @@ export class SuperAdminService {
 
     notifyAdminStorageUpdated();
     return { success: true, tempPassword: generatedPassword };
-  }
-
-  deleteUser(id: string): boolean {
-    const users = this.getUsers();
-    const target = users.find(u => u.id === id);
-    if (!target) return false;
-
-    // Prevent deleting primary super admin
-    if (target.email === 'yanosh@ghlindiaventures.com') return false;
-
-    const filtered = users.filter(u => u.id !== id);
-    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(filtered));
-
-    this.addAuditLog({
-      action: 'DELETE_USER',
-      entityType: 'User',
-      entityId: id,
-      companyId: target.companyId,
-      companyName: target.companyName,
-      details: `Super Admin removed user account: "${target.name}" (${target.email}).`,
-      module: 'Users',
-      status: 'success',
-      beforeValue: target,
-    });
-
-    notifyAdminStorageUpdated();
-    return true;
   }
 
   // ── ROLES & PERMISSIONS ───────────────────────────────────────────────────
@@ -1070,23 +910,6 @@ export class SuperAdminService {
     } catch {
       return SYSTEM_ROLES;
     }
-  }
-
-  getRolesList(): Role[] {
-    const roles = this.getRoles();
-    const users = this.getUsers();
-    return Object.values(roles).map(r => {
-      const userCount = r.usersCount !== undefined
-        ? r.usersCount
-        : users.filter(u => u.role?.code === r.code || u.role?.id === r.id).length;
-      return {
-        ...r,
-        usersCount: userCount,
-        permissionsCount: r.permissions?.length || 0,
-        isSystemRole: r.isSystemRole ?? ['super_admin', 'company_admin', 'sales_executive', 'irm'].includes(r.code),
-        isActive: r.isActive ?? true,
-      };
-    });
   }
 
   async getAvailablePermissionsApi(): Promise<PermissionGroup[]> {
@@ -1312,63 +1135,6 @@ export class SuperAdminService {
     return true;
   }
 
-  updateRolePermissions(roleCode: string, permissions: string[]): boolean {
-    const roles = this.getRoles();
-    if (!roles[roleCode]) return false;
-
-    const before = [...roles[roleCode].permissions];
-    roles[roleCode].permissions = permissions;
-    roles[roleCode].updatedAt = new Date().toISOString();
-    localStorage.setItem(STORAGE_KEYS.ROLES, JSON.stringify(roles));
-
-    this.addAuditLog({
-      action: 'UPDATE_ROLE_PERMISSIONS',
-      entityType: 'Role',
-      entityId: roleCode,
-      details: `Super Admin updated permission matrix for role [${roles[roleCode].name}]: ${permissions.length} privileges assigned.`,
-      module: 'Roles',
-      status: 'success',
-      beforeValue: { permissions: before },
-      afterValue: { permissions },
-    });
-
-    notifyAdminStorageUpdated();
-    return true;
-  }
-
-  createCustomRole(name: string, code: string, permissions: string[]): Role {
-    const roles = this.getRoles();
-    const cleanCode = code.toLowerCase().replace(/[^a-z0-9_]/g, '');
-
-    const newRole: Role = {
-      id: `role-${Date.now().toString().slice(-4)}`,
-      name,
-      code: cleanCode,
-      permissions,
-      isSystemRole: false,
-      isActive: true,
-      usersCount: 0,
-      permissionsCount: permissions.length,
-      createdAt: new Date().toISOString(),
-    };
-
-    roles[cleanCode] = newRole;
-    localStorage.setItem(STORAGE_KEYS.ROLES, JSON.stringify(roles));
-
-    this.addAuditLog({
-      action: 'CREATE_ROLE',
-      entityType: 'Role',
-      entityId: cleanCode,
-      details: `Super Admin created custom system role: "${name}" (${cleanCode}).`,
-      module: 'Roles',
-      status: 'success',
-      afterValue: newRole,
-    });
-
-    notifyAdminStorageUpdated();
-    return newRole;
-  }
-
   // ── PACKAGES & ENTITLEMENTS ───────────────────────────────────────────────
 
   async fetchPackagesFromApi(): Promise<SubscriptionPackage[]> {
@@ -1387,10 +1153,6 @@ export class SuperAdminService {
     } catch {
       return [];
     }
-  }
-
-  getPackageById(id: string): SubscriptionPackage | undefined {
-    return this.getPackages().find(p => p.id === id || p.code === id);
   }
 
   async createPackageApi(pkgData: Partial<SubscriptionPackage>): Promise<SubscriptionPackage> {
@@ -1454,64 +1216,6 @@ export class SuperAdminService {
     await this.fetchPackagesFromApi();
     notifyAdminStorageUpdated();
     return res?.data ?? true;
-  }
-
-  createPackage(pkgData: Partial<SubscriptionPackage>): SubscriptionPackage {
-    this.createPackageApi(pkgData).catch(err => console.error('createPackageApi error:', err));
-    const packages = this.getPackages();
-    const newPkg: SubscriptionPackage = {
-      id: `pkg-${Date.now().toString().slice(-6)}`,
-      name: pkgData.name || 'New Plan',
-      code: (pkgData.code || pkgData.name || 'custom_plan').toLowerCase().replace(/[^a-z0-9_]/g, ''),
-      description: pkgData.description || 'Custom functional package',
-      tier: pkgData.tier || 'Growth',
-      priceMonthly: pkgData.priceMonthly || 19999,
-      currency: '₹',
-      maxUsers: pkgData.maxUsers || 25,
-      maxStorageGb: pkgData.maxStorageGb || 100,
-      features: pkgData.features || [FEATURES.LEADS, FEATURES.CUSTOMERS, FEATURES.CALLS],
-      isActive: true,
-      enrolledTenantsCount: 0,
-      createdAt: new Date().toISOString(),
-      ...pkgData,
-    };
-
-    packages.push(newPkg);
-    localStorage.setItem(STORAGE_KEYS.PACKAGES, JSON.stringify(packages));
-    notifyAdminStorageUpdated();
-    return newPkg;
-  }
-
-  updatePackage(pkg: SubscriptionPackage): SubscriptionPackage {
-    this.updatePackageApi(pkg).catch(err => console.error('updatePackageApi error:', err));
-    const packages = this.getPackages();
-    const idx = packages.findIndex(p => p.id === pkg.id);
-    const updated: SubscriptionPackage = {
-      ...pkg,
-      updatedAt: new Date().toISOString(),
-    };
-
-    if (idx >= 0) {
-      packages[idx] = updated;
-    } else {
-      packages.push(updated);
-    }
-
-    localStorage.setItem(STORAGE_KEYS.PACKAGES, JSON.stringify(packages));
-    notifyAdminStorageUpdated();
-    return updated;
-  }
-
-  deletePackage(id: string): boolean {
-    this.deletePackageApi(id).catch(err => console.error('deletePackageApi error:', err));
-    const packages = this.getPackages();
-    const target = packages.find(p => p.id === id);
-    if (!target) return false;
-
-    const filtered = packages.filter(p => p.id !== id);
-    localStorage.setItem(STORAGE_KEYS.PACKAGES, JSON.stringify(filtered));
-    notifyAdminStorageUpdated();
-    return true;
   }
 
   // ── TELEPHONY & DID MAPPINGS ──────────────────────────────────────────────
@@ -1594,61 +1298,6 @@ export class SuperAdminService {
     return res?.data ?? true;
   }
 
-  createDidMapping(didData: Partial<TenantDidMapping>): TenantDidMapping {
-    this.createDidMappingApi(didData).catch(err => console.error('createDidMappingApi error:', err));
-    const dids = this.getDidMappings();
-    const newDid: TenantDidMapping = {
-      id: `did-${Date.now().toString().slice(-4)}`,
-      phoneNumber: didData.phoneNumber || '',
-      tenantId: didData.tenantId || '',
-      tenantName: didData.tenantName || 'Unassigned Pool',
-      tenantSlug: didData.tenantSlug || '',
-      routingStrategy: didData.routingStrategy || 'Round-Robin',
-      queueName: didData.queueName || 'General Queue',
-      enableRecording: didData.enableRecording ?? true,
-      enableAiWhisper: didData.enableAiWhisper ?? true,
-      status: (didData.tenantId ? 'Online' : 'Reserved') as any,
-      channelsCount: didData.channelsCount || 8,
-      allocatedAt: new Date().toISOString(),
-      notes: didData.notes || '',
-      ...didData,
-    };
-
-    dids.push(newDid);
-    localStorage.setItem(STORAGE_KEYS.DIDS, JSON.stringify(dids));
-    notifyAdminStorageUpdated();
-    return newDid;
-  }
-
-  updateDidMapping(id: string, updates: Partial<TenantDidMapping>): TenantDidMapping | undefined {
-    this.updateDidMappingApi(id, updates).catch(err => console.error('updateDidMappingApi error:', err));
-    const dids = this.getDidMappings();
-    const idx = dids.findIndex(d => d.id === id);
-    if (idx === -1) return undefined;
-
-    const updated: TenantDidMapping = {
-      ...dids[idx],
-      ...updates,
-    };
-
-    dids[idx] = updated;
-    localStorage.setItem(STORAGE_KEYS.DIDS, JSON.stringify(dids));
-    notifyAdminStorageUpdated();
-    return updated;
-  }
-
-  deleteDidMapping(id: string): boolean {
-    this.deleteDidMappingApi(id).catch(err => console.error('deleteDidMappingApi error:', err));
-    const dids = this.getDidMappings();
-    const target = dids.find(d => d.id === id);
-    if (!target) return false;
-
-    const filtered = dids.filter(d => d.id !== id);
-    localStorage.setItem(STORAGE_KEYS.DIDS, JSON.stringify(filtered));
-    notifyAdminStorageUpdated();
-    return true;
-  }
-
   // ── CARRIER SETTINGS ──────────────────────────────────────────────────────
 
   async fetchCarrierSettingsFromApi(): Promise<PlatformCarrierSettings> {
@@ -1712,13 +1361,6 @@ export class SuperAdminService {
     await this.fetchCarrierSettingsFromApi();
     notifyAdminStorageUpdated();
     return res.data;
-  }
-
-  updateCarrierSettings(settings: PlatformCarrierSettings): PlatformCarrierSettings {
-    this.updateCarrierSettingsApi(settings).catch(err => console.error('updateCarrierSettingsApi error:', err));
-    localStorage.setItem(STORAGE_KEYS.CARRIER_SETTINGS, JSON.stringify(settings));
-    notifyAdminStorageUpdated();
-    return settings;
   }
 
   async testCarrierConnection(): Promise<{ success: boolean; latencyMs: number; message: string }> {
@@ -1836,23 +1478,8 @@ export class SuperAdminService {
   }
 
   async downloadDatabaseBackupApi(id: string, filename: string): Promise<void> {
-    const response = await fetch(`${apiClient.getBaseUrl()}/super-admin/system/backups/${id}/download`, {
-      headers: getAuthHeaders(),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to download backup (Status: ${response.status})`);
-    }
-
-    const blob = await response.blob();
-    const downloadUrl = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = downloadUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(downloadUrl);
-    document.body.removeChild(a);
+    const blob = await apiClient.getBlob(`/super-admin/system/backups/${id}/download`);
+    saveBlobAs(blob, filename);
   }
 
   async deleteDatabaseBackupApi(id: string): Promise<boolean> {
@@ -2055,8 +1682,8 @@ export class SuperAdminService {
             companyId: l.companyId ? String(l.companyId) : undefined,
             companyName: l.companyName || (l.companyId ? `Company #${l.companyId}` : 'PLATFORM CONSOLE'),
             details: l.details || '',
-            ipAddress: l.ipAddress || '127.0.0.1',
-            userAgent: l.userAgent || 'Nexus Platform Console',
+            ipAddress: l.ipAddress || 'Unknown',
+            userAgent: l.userAgent || 'GHL AURA Platform Console',
             module: l.module || 'Platform',
             status: (l.status as any) || 'success',
             beforeValue: l.beforeValue ? (typeof l.beforeValue === 'string' ? JSON.parse(l.beforeValue) : l.beforeValue) : undefined,
@@ -2128,8 +1755,8 @@ export class SuperAdminService {
         companyId: log.companyId,
         companyName: log.companyName || (log.companyId ? `Company #${log.companyId}` : 'PLATFORM CONSOLE'),
         details: log.details || 'Platform operation executed.',
-        ipAddress: '127.0.0.1 (Platform Console)',
-        userAgent: 'Nexus Platform Console (Internal)',
+        ipAddress: 'Unknown',
+        userAgent: 'GHL AURA Platform Console (Internal)',
         module: log.module || 'Platform',
         status: log.status || 'success',
         beforeValue: log.beforeValue,
@@ -2317,50 +1944,6 @@ export class SuperAdminService {
     return res?.data ?? true;
   }
 
-  createAnnouncement(ann: Partial<BroadcastAnnouncement>): BroadcastAnnouncement {
-    this.createAnnouncementApi(ann).catch(err => console.error('createAnnouncementApi error:', err));
-    const list = this.getAnnouncements();
-    const newAnn: BroadcastAnnouncement = {
-      id: `ann-${Date.now()}`,
-      title: ann.title || 'Platform Notice',
-      message: ann.message || '',
-      priority: ann.priority || 'info',
-      targetAudience: ann.targetAudience || 'all',
-      targetTenantId: ann.targetTenantId,
-      isActive: true,
-      createdAt: new Date().toISOString(),
-      createdBy: 'Yanosh',
-      expiresAt: ann.expiresAt,
-      ...ann,
-    };
-
-    list.unshift(newAnn);
-    localStorage.setItem(STORAGE_KEYS.ANNOUNCEMENTS, JSON.stringify(list));
-    notifyAdminStorageUpdated();
-    return newAnn;
-  }
-
-  toggleAnnouncement(id: string, isActive: boolean): boolean {
-    this.toggleAnnouncementApi(id, isActive).catch(err => console.error('toggleAnnouncementApi error:', err));
-    const list = this.getAnnouncements();
-    const item = list.find(a => a.id === id);
-    if (!item) return false;
-
-    item.isActive = isActive;
-    localStorage.setItem(STORAGE_KEYS.ANNOUNCEMENTS, JSON.stringify(list));
-    notifyAdminStorageUpdated();
-    return true;
-  }
-
-  deleteAnnouncement(id: string): boolean {
-    this.deleteAnnouncementApi(id).catch(err => console.error('deleteAnnouncementApi error:', err));
-    const list = this.getAnnouncements();
-    const filtered = list.filter(a => a.id !== id);
-    localStorage.setItem(STORAGE_KEYS.ANNOUNCEMENTS, JSON.stringify(filtered));
-    notifyAdminStorageUpdated();
-    return true;
-  }
-
   async fetchMaintenanceModeFromApi(): Promise<{ enabled: boolean; message: string; bypassSecret: string }> {
     const res = await apiClient.get<ApiResponse<{ enabled: boolean; message: string; bypassSecret: string }>>(
       '/super-admin/system/maintenance'
@@ -2400,34 +1983,17 @@ export class SuperAdminService {
     return res.data;
   }
 
-  setMaintenanceMode(enabled: boolean, message?: string) {
-    this.setMaintenanceModeApi(enabled, message).catch(err => console.error('setMaintenanceModeApi error:', err));
-    const current = this.getMaintenanceMode();
-    const updated = {
-      ...current,
-      enabled,
-      message: message || current.message,
-    };
-    localStorage.setItem(STORAGE_KEYS.MAINTENANCE_MODE, JSON.stringify(updated));
-    notifyAdminStorageUpdated();
-    return updated;
-  }
-
   // ── PLATFORM TELEMETRY METRICS ────────────────────────────────────────────
 
   async fetchPlatformMetricsFromApi(): Promise<PlatformMetrics> {
-    try {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const res = await apiClient.get<ApiResponse<PlatformMetrics>>('/super-admin/metrics', { timeZone: tz });
-      if (res && res.data) {
-        localStorage.setItem(STORAGE_KEYS.METRICS, JSON.stringify(res.data));
-        return res.data;
-      }
-    } catch (err) {
-      console.warn('Unable to fetch live platform metrics, returning cached data:', err);
-      return this.getPlatformMetrics();
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const res = await apiClient.get<ApiResponse<PlatformMetrics>>('/super-admin/metrics', { timeZone: tz });
+    if (res && res.data) {
+      localStorage.setItem(STORAGE_KEYS.METRICS, JSON.stringify(res.data));
+      return res.data;
     }
-    return this.getPlatformMetrics();
+    // Surface the failure (callers keep their last good data) instead of returning stale cache as live data.
+    throw new Error(res?.message || 'Failed to fetch platform metrics.');
   }
 
   async fetchCallsTodayMetricsFromApi(): Promise<{ callsToday: number; callsConnected: number } | null> {
@@ -2614,44 +2180,12 @@ export class SuperAdminService {
     return res.data;
   }
 
-  exportPlatformSnapshot(): string {
-    const snapshot = {
-      exportedAt: new Date().toISOString(),
-      platformVersion: 'NexusSales Enterprise v2.4',
-      tenants: this.getTenants(),
-      users: this.getUsers(),
-      roles: this.getRoles(),
-      packages: this.getPackages(),
-      dids: this.getDidMappings(),
-      carrierSettings: this.getCarrierSettings(),
-      systemDiagnostics: this.getSystemDiagnostics(),
-      announcements: this.getAnnouncements(),
-    };
-    return JSON.stringify(snapshot, null, 2);
-  }
-
   async exportPlatformSnapshotApi(): Promise<string> {
     const res = await apiClient.get<ApiResponse<any>>('/super-admin/system/backup/export');
     if (res && res.data) {
       return JSON.stringify(res.data, null, 2);
     }
     throw new Error(res?.message || 'Failed to generate database backup from backend server');
-  }
-
-  async testDatabaseDiagnostic(): Promise<{ success: boolean; latencyMs: number; status: string; message: string }> {
-    const res = await apiClient.post<ApiResponse<{ success: boolean; latencyMs: number; status: string; message: string }>>(
-      '/super-admin/system/diagnostics/database'
-    );
-    if (res && res.data) return res.data;
-    throw new Error(res?.message || 'Database diagnostic probe failed');
-  }
-
-  async testApiDiagnostic(): Promise<{ success: boolean; latencyMs: number; status: string; message: string }> {
-    const res = await apiClient.post<ApiResponse<{ success: boolean; latencyMs: number; status: string; message: string }>>(
-      '/super-admin/system/diagnostics/api'
-    );
-    if (res && res.data) return res.data;
-    throw new Error(res?.message || 'API diagnostic probe failed');
   }
 
   // ── Platform Document Management ──────────────────────────────────────────
@@ -2661,43 +2195,6 @@ export class SuperAdminService {
     audience?: string;
     search?: string;
   }): Promise<DocumentItem[]> {
-    if (isMockMode()) {
-      let docs: DocumentItem[] = [];
-      try {
-        const raw = localStorage.getItem(STORAGE_KEYS.DOCUMENTS);
-        docs = raw ? JSON.parse(raw) : DEFAULT_PLATFORM_DOCUMENTS;
-        if (!raw) {
-          localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(DEFAULT_PLATFORM_DOCUMENTS));
-        }
-      } catch {
-        docs = DEFAULT_PLATFORM_DOCUMENTS;
-      }
-
-      let filtered = [...docs];
-      if (params?.tenantId && params.tenantId !== 'all_tenants') {
-        if (params.tenantId === 'global' || params.tenantId === 'all') {
-          filtered = filtered.filter(d => d.entityId === 'all');
-        } else {
-          filtered = filtered.filter(d => d.entityId === params.tenantId || d.entityId === 'all');
-        }
-      }
-      if (params?.category && params.category !== 'all') {
-        filtered = filtered.filter(d => d.category.toLowerCase() === params.category!.toLowerCase());
-      }
-      if (params?.audience && params.audience !== 'all') {
-        filtered = filtered.filter(d => (d.targetAudience || 'all_users').toLowerCase() === params.audience!.toLowerCase());
-      }
-      if (params?.search) {
-        const s = params.search.toLowerCase();
-        filtered = filtered.filter(d =>
-          d.name.toLowerCase().includes(s) ||
-          d.category.toLowerCase().includes(s) ||
-          (d.description && d.description.toLowerCase().includes(s))
-        );
-      }
-      return filtered;
-    }
-
     try {
       const q = new URLSearchParams();
       if (params?.tenantId) q.append('tenantId', params.tenantId);
@@ -2716,10 +2213,6 @@ export class SuperAdminService {
   }
 
   async getPlatformDocumentTenants(): Promise<Array<{ id: string; name: string; slug: string }>> {
-    if (isMockMode()) {
-      const tenants = await this.getTenants();
-      return tenants.map(t => ({ id: String(t.id), name: t.name, slug: t.slug }));
-    }
     try {
       const res = await apiClient.get<ApiResponse<Array<{ id: string; name: string; slug: string }>>>('/super-admin/documents/tenants');
       if (res && res.data) return res.data;
@@ -2732,49 +2225,6 @@ export class SuperAdminService {
   }
 
   async uploadPlatformDocument(formData: FormData): Promise<DocumentItem> {
-    if (isMockMode()) {
-      const file = formData.get('file') as File | null;
-      const name = (formData.get('name') as string) || file?.name || 'Untitled Document';
-      const category = (formData.get('category') as string) || 'General Resources';
-      const entityId = (formData.get('entityId') as string) || 'all';
-      const targetAudience = (formData.get('targetAudience') as string) || 'all_users';
-      const description = (formData.get('description') as string) || '';
-
-      const tenants = await this.getTenants();
-      let tenantName = 'All Companies (Global)';
-      if (entityId !== 'all') {
-        const match = tenants.find(t => String(t.id) === entityId || t.slug === entityId);
-        if (match) tenantName = match.name;
-      }
-
-      const newDoc: DocumentItem = {
-        id: `doc-plat-${Date.now()}`,
-        name,
-        size: file ? `${(file.size / 1024).toFixed(1)} KB` : '1.2 MB',
-        type: file?.type || 'application/pdf',
-        uploadedBy: 'Yanosh (Super Admin)',
-        uploadedAt: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-        category,
-        entityType: 'company',
-        entityId,
-        targetAudience,
-        isPlatformShared: true,
-        description,
-        targetTenantName: tenantName,
-        fileUrl: '#'
-      };
-
-      try {
-        const raw = localStorage.getItem(STORAGE_KEYS.DOCUMENTS);
-        const docs = raw ? JSON.parse(raw) : DEFAULT_PLATFORM_DOCUMENTS;
-        docs.unshift(newDoc);
-        localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(docs));
-        window.dispatchEvent(new Event('nexus_storage_updated'));
-      } catch { }
-
-      return newDoc;
-    }
-
     const res = await apiClient.postFormData<ApiResponse<DocumentItem>>('/super-admin/documents', formData);
     if (res && res.data) {
       window.dispatchEvent(new Event('nexus_storage_updated'));
@@ -2784,19 +2234,6 @@ export class SuperAdminService {
   }
 
   async deletePlatformDocument(id: string): Promise<boolean> {
-    if (isMockMode()) {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEYS.DOCUMENTS);
-        if (raw) {
-          const docs: DocumentItem[] = JSON.parse(raw);
-          const filtered = docs.filter(d => d.id !== id);
-          localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(filtered));
-          window.dispatchEvent(new Event('nexus_storage_updated'));
-        }
-      } catch { }
-      return true;
-    }
-
     const res = await apiClient.delete<ApiResponse<any>>(`/super-admin/documents/${id}`);
     window.dispatchEvent(new Event('nexus_storage_updated'));
     return res.success;
@@ -2829,8 +2266,10 @@ export class SuperAdminService {
     return res?.success ?? false;
   }
 
-  getDownloadServerLogsUrl(): string {
-    return `${apiClient.getBaseUrl()}/super-admin/system/logs/download`;
+  /** Downloads the backend error log with the bearer token (a plain <a href> would be rejected with 401). */
+  async downloadServerLogs(filename = 'nexus_backend_errors.log'): Promise<void> {
+    const blob = await apiClient.getBlob('/super-admin/system/logs/download');
+    saveBlobAs(blob, filename);
   }
 
   // ── ENTERPRISE: DATABASE RADAR & CONNECTION POOL ──────────────────────────
@@ -2883,8 +2322,9 @@ export class SuperAdminService {
 
   // ── ENTERPRISE: TENANT COMPLIANCE EXPORT ──────────────────────────────────
 
-  getComplianceExportUrl(tenantId: string): string {
-    return `${apiClient.getBaseUrl()}/super-admin/tenants/${tenantId}/compliance-export`;
+  async downloadComplianceExport(tenantId: string, filename: string): Promise<void> {
+    const blob = await apiClient.getBlob(`/super-admin/tenants/${tenantId}/compliance-export`);
+    saveBlobAs(blob, filename);
   }
 
   // ── PLATFORM LEADS (Cross-Tenant Super Admin) ─────────────────────────────

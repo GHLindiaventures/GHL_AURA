@@ -599,14 +599,72 @@ public class ChatController : ControllerBase
         return Ok();
     }
 
+    private const long MaxChatUploadBytes = 10 * 1024 * 1024; // 10 MB
+
+    private static readonly HashSet<string> AllowedChatExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".gif", ".webp",
+        ".pdf",
+        ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+        ".txt", ".csv"
+    };
+
+    /// <summary>
+    /// Uploads a chat attachment. Optional form field / query "conversationId": when supplied the caller
+    /// must be a participant of that conversation (a deterministic DM id the caller belongs to is accepted
+    /// before the conversation row exists). Without it the caller must at least be an authenticated user
+    /// of a company. Max 10 MB; images, PDF, Office docs, txt and csv only; stored under a random name.
+    /// </summary>
     [HttpPost("upload")]
+    [RequestSizeLimit(MaxChatUploadBytes + 64 * 1024)]
     public async Task<ActionResult<ChatAttachmentDto>> UploadAttachment(
         IFormFile file,
+        [FromForm] string? conversationId,
         CancellationToken ct = default)
     {
         if (file == null || file.Length == 0)
         {
             return BadRequest("No file uploaded");
+        }
+        if (file.Length > MaxChatUploadBytes)
+        {
+            return BadRequest("File size exceeds the 10 MB limit.");
+        }
+
+        var ext = Path.GetExtension(file.FileName);
+        if (string.IsNullOrWhiteSpace(ext) || !AllowedChatExtensions.Contains(ext))
+        {
+            return BadRequest($"File type '{ext}' is not allowed. Allowed: {string.Join(", ", AllowedChatExtensions)}");
+        }
+        ext = ext.ToLowerInvariant();
+
+        var userId = User.GetUserId();
+        var companyId = User.GetCompanyId();
+        if (userId <= 0 || companyId <= 0)
+        {
+            return Forbid();
+        }
+
+        conversationId ??= Request.Query["conversationId"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(conversationId))
+        {
+            var isParticipant = await _context.ChatParticipants
+                .AnyAsync(p => p.ConversationId == conversationId && p.UserId == userId &&
+                               p.Conversation!.CompanyId == companyId, ct);
+            if (!isParticipant)
+            {
+                // Deterministic DM ids (conv-dm-{companyId}-{u1}-{u2}) may not exist until the first message.
+                var parts = conversationId.Split('-');
+                var isOwnPendingDm = parts.Length >= 5 && parts[1] == "dm"
+                    && int.TryParse(parts[2], out var dmCompany) && dmCompany == companyId
+                    && int.TryParse(parts[3], out var u1) && int.TryParse(parts[4], out var u2)
+                    && (u1 == userId || u2 == userId)
+                    && !await _context.ChatConversations.AnyAsync(c => c.Id == conversationId, ct);
+                if (!isOwnPendingDm)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, "You are not a participant of this conversation.");
+                }
+            }
         }
 
         var uploadsFolder = Path.Combine(_env.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot"), "uploads", "chat");
@@ -615,8 +673,7 @@ public class ChatController : ControllerBase
             Directory.CreateDirectory(uploadsFolder);
         }
 
-        var ext = Path.GetExtension(file.FileName);
-        var uniqueFileName = $"chat_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}{ext}";
+        var uniqueFileName = $"{Guid.NewGuid():N}{ext}";
         var filePath = Path.Combine(uploadsFolder, uniqueFileName);
 
         using (var stream = new FileStream(filePath, FileMode.Create))
@@ -630,7 +687,7 @@ public class ChatController : ControllerBase
         return Ok(new ChatAttachmentDto
         {
             Id = Guid.NewGuid().ToString("N"),
-            Name = file.FileName,
+            Name = Path.GetFileName(file.FileName),
             Size = file.Length,
             Type = file.ContentType,
             Category = category,

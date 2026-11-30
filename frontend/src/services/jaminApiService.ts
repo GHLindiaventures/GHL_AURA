@@ -196,13 +196,17 @@ export const jaminApiService = {
         });
       }
     } catch (err) {
-      console.warn('Failed to fetch customers from /sales-executive/customers:', err);
+      console.error('Failed to fetch customers from /sales-executive/customers:', err);
+      throw err;
     }
 
-    // Include converted leads from database since they are fully registered customers
+    // Include converted leads from database since they are fully registered customers.
+    // Tenant is derived from the token by the server.
     try {
-      const convRes = await apiClient.get<any>('/leads?tenantId=2&status=Converted');
-      const convList = Array.isArray(convRes?.data) ? convRes.data : [];
+      const convRes = await apiClient.get<any>('/sales-executive/leads?status=Converted&page=1&pageSize=200');
+      const convList = Array.isArray(convRes?.data)
+        ? convRes.data
+        : (Array.isArray(convRes?.data?.items) ? convRes.data.items : []);
       convList.forEach((l: any) => {
         const phoneKey = (l.phone || '').replace(/\D/g, '').slice(-10);
         if (phoneKey && seenPhones.has(phoneKey)) return;
@@ -225,14 +229,17 @@ export const jaminApiService = {
           customFields: l.customFields || {},
         });
       });
-    } catch { }
+    } catch (err) {
+      console.warn('Failed to fetch converted leads for the customer list:', err);
+    }
 
     return customers;
   },
 
   async getLeadDetail(id: string | number): Promise<{ lead: Lead; siteVisits: SiteVisit[]; followups: Followup[] } | null> {
     try {
-      const res = await apiClient.get<any>(`/leads/${id}`);
+      const cleanId = String(id).replace('db-', '').replace('lead-', '').trim();
+      const res = await apiClient.get<any>(`/sales-executive/leads/${cleanId}`);
       if (res && res.success && res.data) {
         const d = res.data;
         const lead: Lead = {
@@ -263,20 +270,32 @@ export const jaminApiService = {
           },
         };
         const siteVisits = await this.getSiteVisits(true);
+        // (lead detail is mapped from LeadResponseDto; Jamin extras live in customFields)
         const linkedVisits = siteVisits.filter(v => v.leadId === String(id));
         const followups = await this.getFollowups(true);
         const linkedFollowups = followups.filter(f => f.contactId === String(id) || String(f.leadId || '') === String(id));
         return { lead, siteVisits: linkedVisits, followups: linkedFollowups };
       }
+      throw new Error(res?.message || `Lead #${id} was not found.`);
     } catch (err) {
       console.error(`Failed to get lead detail #${id}`, err);
+      throw err;
     }
-    return null;
   },
 
   async createLead(payload: CreateJaminLeadPayload): Promise<Lead | null> {
     try {
-      const res = await apiClient.post<any>('/leads', { ...payload, companyId: 2 });
+      // Map to CreateLeadDto; the company is derived from the token by the server.
+      const { targetDevelopment, budgetRange, readyToRegister, investmentCapacity, ...base } = payload;
+      const additionalCustomFields: Record<string, string> = {};
+      if (targetDevelopment) additionalCustomFields.targetDevelopment = targetDevelopment;
+      if (budgetRange) additionalCustomFields.budgetRange = budgetRange;
+      if (readyToRegister) additionalCustomFields.readyToRegister = readyToRegister;
+      const res = await apiClient.post<any>('/sales-executive/leads', {
+        ...base,
+        investmentCapacity,
+        additionalCustomFields: Object.keys(additionalCustomFields).length ? additionalCustomFields : undefined,
+      });
       if (res && res.success && res.data) {
         const l = res.data;
         return {
@@ -301,26 +320,29 @@ export const jaminApiService = {
           },
         };
       }
+      throw new Error(res?.message || 'Failed to create lead.');
     } catch (err) {
       console.error('Failed to create lead on backend', err);
+      throw err;
     }
-    return null;
   },
 
   async updateLeadStatus(id: string | number, status: string, notes?: string): Promise<boolean> {
     try {
-      const res = await apiClient.put<any>(`/leads/${id}`, { status, notes });
-      return res && res.success;
+      const cleanId = String(id).replace('db-', '').replace('lead-', '').trim();
+      const res = await apiClient.put<any>(`/sales-executive/leads/${cleanId}`, { status, notes });
+      if (!res?.success) throw new Error(res?.message || `Failed to update lead #${id}.`);
+      return true;
     } catch (err) {
       console.error(`Failed to update lead status #${id}`, err);
-      return false;
+      throw err;
     }
   },
 
   async convertLead(id: string | number, dealTitle?: string, dealValue?: number, notes?: string): Promise<{ customerId?: number; leadId?: number; success: boolean; message?: string }> {
     try {
       const cleanId = String(id).replace('db-', '').replace('lead-', '').trim();
-      const res = await apiClient.post<any>(`/leads/${cleanId}/convert`, {
+      const res = await apiClient.post<any>(`/sales-executive/leads/${cleanId}/convert`, {
         dealTitle,
         dealValue,
         notes,
@@ -344,11 +366,12 @@ export const jaminApiService = {
   async deleteLead(id: string | number): Promise<boolean> {
     try {
       const cleanId = String(id).replace('db-', '').trim();
-      const res = await apiClient.delete<any>(`/leads/${cleanId}`);
-      return Boolean(res && res.success);
+      const res = await apiClient.delete<any>(`/sales-executive/leads/${cleanId}`);
+      if (!res?.success) throw new Error(res?.message || `Failed to delete lead #${id}.`);
+      return true;
     } catch (err) {
       console.error(`Failed to delete lead #${id}`, err);
-      return false;
+      throw err;
     }
   },
 
@@ -626,7 +649,6 @@ export const jaminApiService = {
       }
 
       const res = await apiClient.post<any>('/sales-executive/followups', {
-        companyId: 2,
         contactId: String(payload.contactId || ''),
         contactType: payload.contactType || 'lead',
         leadId: payload.leadId ? Number(String(payload.leadId).replace(/\D/g, '')) : undefined,
@@ -637,7 +659,8 @@ export const jaminApiService = {
         priority: payload.priority || 'Medium',
         notes: payload.notes || '',
         followupType: 'call',
-        assignedAgentId: payload.assignedAgentId ? parseInt(String(payload.assignedAgentId).replace(/\D/g, ''), 10) || 1 : 1,
+        // Omit when unknown: the server assigns the follow-up to the lead owner / current user.
+        assignedAgentId: payload.assignedAgentId ? (parseInt(String(payload.assignedAgentId).replace(/\D/g, ''), 10) || undefined) : undefined,
       });
 
       if (res && res.success && res.data) {
@@ -658,7 +681,7 @@ export const jaminApiService = {
           status: (d.status as any) || 'Pending',
           notes: d.notes || payload.notes || '',
           followupType: d.followupType || 'call',
-          assignedAgentId: String(d.assignedAgentId || payload.assignedAgentId || '1'),
+          assignedAgentId: String(d.assignedAgentId || payload.assignedAgentId || ''),
           assignedAgentName: d.assignedAgentName || 'Agent',
         };
         storageService.saveFollowup(savedFollowup);

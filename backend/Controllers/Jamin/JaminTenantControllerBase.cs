@@ -8,6 +8,20 @@ namespace backend.Controllers.Jamin;
 public abstract class JaminTenantControllerBase : ControllerBase
 {
     protected const int JaminCompanyId = 2;
+
+    /// <summary>
+    /// True when the exception (or any inner exception) is a PostgreSQL serialization failure (40001)
+    /// or unique violation (23505) - i.e. another request won the race for the same plot/booking.
+    /// </summary>
+    protected static bool IsConcurrencyConflict(Exception ex)
+    {
+        for (Exception? e = ex; e != null; e = e.InnerException)
+        {
+            if (e is Npgsql.PostgresException pg && (pg.SqlState == "40001" || pg.SqlState == "23505"))
+                return true;
+        }
+        return false;
+    }
 }
 
 /// <summary>Action filter that enforces Jamin tenant scoping.</summary>

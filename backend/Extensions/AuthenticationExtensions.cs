@@ -8,7 +8,7 @@ namespace backend.Extensions;
 
 public static class AuthenticationExtensions
 {
-    public static IServiceCollection AddJwtAuthentication(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddJwtAuthentication(this IServiceCollection services, IConfiguration configuration, IHostEnvironment? environment = null)
     {
         var jwtSettings = configuration.GetSection(JwtSettings.SectionName).Get<JwtSettings>() 
                           ?? throw new InvalidOperationException("JwtSettings section is missing in configuration.");
@@ -30,7 +30,8 @@ public static class AuthenticationExtensions
             var issuer = string.IsNullOrWhiteSpace(jwtSettings.Issuer) ? "NexusSalesApi" : jwtSettings.Issuer;
             var audience = string.IsNullOrWhiteSpace(jwtSettings.Audience) ? "NexusSalesClient" : jwtSettings.Audience;
 
-            options.RequireHttpsMetadata = false;
+            // HTTPS metadata is only relaxed for local Development.
+            options.RequireHttpsMetadata = !(environment?.IsDevelopment() ?? false);
             options.SaveToken = true;
             options.TokenValidationParameters = new TokenValidationParameters
             {

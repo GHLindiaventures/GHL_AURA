@@ -65,7 +65,7 @@ const LoadingFallback = () => (
         color: 'var(--text-secondary, #94a3b8)',
       }}
     >
-      Loading Nexus...
+      Loading GHL AURA...
     </span>
   </div>
 );

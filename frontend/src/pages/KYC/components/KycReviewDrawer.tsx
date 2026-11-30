@@ -23,13 +23,12 @@ import {
 import { Deal } from '../../../types';
 import { normalizeLegacyKycStatus } from '../../../services/kycService';
 import { saveDeal } from '../../../services/ghlApiService';
-import { getAuthHeaders } from '../../../utils/authHeaders';
-import { apiUrl } from '../../../utils/apiUrl';
 import { fetchLiveKycForDeal } from '../helpers/fetchLiveKyc';
 import { EXTERNAL_VERIFICATION_LINKS } from '../../../constants/externalLinks';
 import { maskAadhaar as maskAadhaarUtil, maskAccount as maskAccountUtil } from '../../../utils/kycValidators';
 import { openDocumentPreview } from '../../../utils/documentPreview';
 import './KycLinkComponents.css';
+import { apiClient } from '../../../services/apiClient';
 
 interface KycReviewDrawerProps {
   isOpen: boolean;
@@ -299,9 +298,9 @@ export const KycReviewDrawer: React.FC<KycReviewDrawerProps> = ({
       } else {
         const kycId = liveKyc?.id || (deal as any).kycId || (deal as any).kycRecordId;
         if (kycId) {
-          const res = await fetch(apiUrl(`/irm/kyc/${kycId}/status`), {
+          const res = await apiClient.fetchRaw(`/irm/kyc/${kycId}/status`, {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               status: 'Verified',
               comment: 'KYC verified and approved by IRM',
@@ -337,9 +336,9 @@ export const KycReviewDrawer: React.FC<KycReviewDrawerProps> = ({
   const handleSendCorrection = async () => {
     if (liveKyc?.id) {
       try {
-        const res = await fetch(apiUrl(`/irm/kyc/${liveKyc.id}/status`), {
+        const res = await apiClient.fetchRaw(`/irm/kyc/${liveKyc.id}/status`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: 'Wrong', comment: correctionNote }),
         });
         if (!res.ok) {

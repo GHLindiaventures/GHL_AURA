@@ -1,9 +1,8 @@
-import { getAuthHeaders } from '../../../utils/authHeaders';
-import { apiUrl } from '../../../utils/apiUrl';
+import { apiClient } from '../../../services/apiClient';
 
 const tryGet = async (path: string): Promise<any | null> => {
   try {
-    const res = await fetch(apiUrl(path), { headers: getAuthHeaders() });
+    const res = await apiClient.fetchRaw(path);
     if (!res.ok) return null;
     const json = await res.json();
     return json?.success && json.data ? json.data : null;

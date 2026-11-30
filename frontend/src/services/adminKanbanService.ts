@@ -6,7 +6,7 @@ import {
   PriorityLevel,
   DateRangePreset,
 } from '../types/kanban';
-import { isMockMode } from '../config/environment';
+import { apiClient } from './apiClient';
 
 export type {
   AdminKanbanCard,
@@ -101,16 +101,6 @@ const formatDateSnippet = (iso: string) => {
 
 export const adminKanbanService = {
   getCards(): AdminKanbanCard[] {
-    if (isMockMode()) {
-      try {
-        const raw = localStorage.getItem('nexus_mock_admin_kanban_cards');
-        if (raw) return JSON.parse(raw);
-      } catch (e) {
-        console.error('Failed to load mock kanban cards:', e);
-      }
-      return [];
-    }
-
     // Dev mode: isolated dev key, strictly no mock cards
     try {
       const data = localStorage.getItem(DEV_KANBAN_STORAGE_KEY);
@@ -124,13 +114,65 @@ export const adminKanbanService = {
   },
 
   saveCards(cards: AdminKanbanCard[]): void {
-    const key = isMockMode() ? 'nexus_mock_admin_kanban_cards' : DEV_KANBAN_STORAGE_KEY;
     try {
-      localStorage.setItem(key, JSON.stringify(cards));
+      localStorage.setItem(DEV_KANBAN_STORAGE_KEY, JSON.stringify(cards));
       window.dispatchEvent(new Event('nexus_admin_kanban_updated'));
     } catch (e) {
       console.error('Failed to save admin kanban cards:', e);
     }
+  },
+
+  async updateCardStageAsync(
+    cardId: string,
+    newStageId: string,
+    actorName = 'Admin',
+    actorRole = 'Company Admin'
+  ): Promise<AdminKanbanCard | null> {
+    const cards = this.getCards();
+    const card = cards.find(c => c.id === cardId);
+    if (!card) return null;
+
+    const stages = card.role === 'sales_executive' ? SALES_EXECUTIVE_STAGES : IRM_STAGES;
+    const oldStage = stages.find(s => s.id === card.stageId)?.name || card.stageId;
+    const newStage = stages.find(s => s.id === newStageId)?.name || newStageId;
+    const nowIsoStr = new Date().toISOString();
+
+    const numericIdMatch = /^(\d+|deal-(\d+))$/.exec(String(cardId));
+    const numericId = numericIdMatch ? (numericIdMatch[2] || numericIdMatch[1]) : null;
+    if (numericId) {
+      await apiClient.put(`/ghl/deals/${numericId}`, {
+        stage: newStageId,
+        stageEnteredAt: nowIsoStr,
+      });
+      await apiClient.post(`/ghl/deals/${numericId}/activities`, {
+        type: 'stage_change',
+        text: `Stage updated from "${oldStage}" to "${newStage}".`,
+        fromStage: oldStage,
+        toStage: newStage,
+        loggedByName: actorName,
+        loggedByRole: actorRole,
+      });
+    }
+
+    return this.updateCardStage(cardId, newStageId, actorName, actorRole);
+  },
+
+  async addActivityLogAsync(
+    cardId: string,
+    activity: Omit<ActivityLogItem, 'id' | 'timestamp' | 'isoDate'>
+  ): Promise<AdminKanbanCard | null> {
+    const numericIdMatch = /^(\d+|deal-(\d+))$/.exec(String(cardId));
+    const numericId = numericIdMatch ? (numericIdMatch[2] || numericIdMatch[1]) : null;
+    if (numericId) {
+      await apiClient.post(`/ghl/deals/${numericId}/activities`, {
+        type: activity.type,
+        text: activity.details,
+        loggedByName: activity.performedBy,
+        loggedByRole: activity.performedByRole,
+      });
+    }
+
+    return this.addActivityLog(cardId, activity);
   },
 
   updateCardStage(cardId: string, newStageId: string, actorName = 'Admin', actorRole = 'Company Admin'): AdminKanbanCard | null {

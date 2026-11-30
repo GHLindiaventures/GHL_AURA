@@ -8,11 +8,13 @@ public class ExceptionHandlingMiddleware
 {
     private readonly RequestDelegate _next;
     private readonly ILogger<ExceptionHandlingMiddleware> _logger;
+    private readonly IHostEnvironment _environment;
 
-    public ExceptionHandlingMiddleware(RequestDelegate next, ILogger<ExceptionHandlingMiddleware> logger)
+    public ExceptionHandlingMiddleware(RequestDelegate next, ILogger<ExceptionHandlingMiddleware> logger, IHostEnvironment environment)
     {
         _next = next;
         _logger = logger;
+        _environment = environment;
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -23,35 +25,47 @@ public class ExceptionHandlingMiddleware
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "An unhandled exception occurred: {Message}", ex.Message);
-            try
+            // Full exception (incl. inner exceptions and stack trace) goes to the structured log only.
+            _logger.LogError(ex, "Unhandled exception for {Method} {Path} (traceId {TraceId})",
+                context.Request.Method, context.Request.Path, context.TraceIdentifier);
+
+            if (context.Response.HasStarted)
             {
-                var innerMsg = ex.InnerException != null ? $" | Inner: {ex.InnerException.Message}" : "";
-                var logLine = $"[{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}] {context.Request.Method} {context.Request.Path}: {ex.Message}{innerMsg}\n{ex.StackTrace}\n\n";
-                File.AppendAllText("error.log", logLine);
+                throw;
             }
-            catch { }
+
             await HandleExceptionAsync(context, ex);
         }
     }
 
-    private static async Task HandleExceptionAsync(HttpContext context, Exception exception)
+    private async Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
+        context.Response.Clear();
         context.Response.ContentType = "application/json";
         context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
 
-        var errors = new List<string> { exception.Message };
-        var inner = exception.InnerException;
-        while (inner != null)
-        {
-            errors.Add(inner.Message);
-            inner = inner.InnerException;
-        }
+        var traceId = context.TraceIdentifier;
+        ApiResponse<object> response;
 
-        var response = ApiResponse<object>.FailureResult(
-            exception.Message,
-            errors
-        );
+        if (_environment.IsDevelopment())
+        {
+            var errors = new List<string> { exception.Message };
+            var inner = exception.InnerException;
+            while (inner != null)
+            {
+                errors.Add(inner.Message);
+                inner = inner.InnerException;
+            }
+            errors.Add($"traceId: {traceId}");
+            response = ApiResponse<object>.FailureResult(exception.Message, errors);
+        }
+        else
+        {
+            // Never leak exception details (SQL, file paths, internals) to clients outside Development.
+            response = ApiResponse<object>.FailureResult(
+                $"An unexpected error occurred. Please try again or contact support with reference {traceId}.",
+                new List<string> { $"traceId: {traceId}" });
+        }
 
         var json = JsonSerializer.Serialize(response, new JsonSerializerOptions
         {

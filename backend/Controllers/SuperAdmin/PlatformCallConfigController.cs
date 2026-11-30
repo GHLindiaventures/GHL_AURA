@@ -20,11 +20,13 @@ public class PlatformCallConfigController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
     private readonly ICurrentUserService _currentUser;
+    private readonly ILogger<PlatformCallConfigController> _logger;
 
-    public PlatformCallConfigController(ApplicationDbContext context, ICurrentUserService currentUser)
+    public PlatformCallConfigController(ApplicationDbContext context, ICurrentUserService currentUser, ILogger<PlatformCallConfigController> logger)
     {
         _context = context;
         _currentUser = currentUser;
+        _logger = logger;
     }
 
     // ── CARRIER SETTINGS ──────────────────────────────────────────────────────
@@ -277,8 +279,8 @@ public class PlatformCallConfigController : ControllerBase
                 catch
                 {
                     sw.Stop();
-                    isReachable = true;
-                    message = $"SIP Gateway DNS resolved to {hostEntry.AddressList[0]} in {sw.ElapsedMilliseconds}ms. UDP/SIP signaling port: {port}.";
+                    isReachable = false;
+                    message = $"SIP Gateway DNS resolved to {hostEntry.AddressList[0]}, but a TCP connection to port {port} failed or timed out after {sw.ElapsedMilliseconds}ms. (UDP-only SIP gateways cannot be verified by this test.)";
                 }
             }
             else
@@ -290,7 +292,8 @@ public class PlatformCallConfigController : ControllerBase
         catch (Exception ex)
         {
             sw.Stop();
-            message = $"Unable to reach SIP gateway host '{host}': {ex.Message}";
+            _logger.LogWarning(ex, "SIP carrier reachability check failed for host {Host}", host);
+            message = $"Unable to reach SIP gateway host '{host}'.";
         }
 
         var latency = (int)Math.Max(1, sw.ElapsedMilliseconds);
@@ -334,19 +337,11 @@ public class PlatformCallConfigController : ControllerBase
         [FromQuery] string? status,
         CancellationToken ct = default)
     {
-        // Purge any legacy seeded demo DIDs from previous sample migrations
-        var legacySeeded = await _context.TenantDidMappings
-            .Where(d => d.PhoneNumber == "+91 80 4700 8001" || d.PhoneNumber == "+91 80 4700 8002" || d.PhoneNumber == "+91 80 4700 8003")
-            .ToListAsync(ct);
-        if (legacySeeded.Count > 0)
-        {
-            _context.TenantDidMappings.RemoveRange(legacySeeded);
-            await _context.SaveChangesAsync(ct);
-        }
-
+        // Legacy seeded demo DIDs from old sample migrations are hidden (a GET must not write).
         var query = _context.TenantDidMappings
             .Include(d => d.Tenant)
             .AsNoTracking()
+            .Where(d => d.PhoneNumber != "+91 80 4700 8001" && d.PhoneNumber != "+91 80 4700 8002" && d.PhoneNumber != "+91 80 4700 8003")
             .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(tenantId) && !tenantId.Equals("all", StringComparison.OrdinalIgnoreCase))

@@ -59,8 +59,6 @@ import { DataTable, Column, RowAction } from '../../components/common/DataTable'
 import { FilterBar } from '../../components/common/FilterBar';
 import { Modal } from '../../components/common/Modal';
 import { ErrorAlertBanner } from '../../components/common/ErrorAlertBanner';
-import { getAuthHeaders } from '../../utils/authHeaders';
-import { apiUrl } from '../../utils/apiUrl';
 import { saveKycLocal } from '../../utils/kycStorage';
 import {
   SharedKycFormData,
@@ -110,6 +108,7 @@ import {
 } from '../../components/kyc';
 import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 import './KYCPage.css';
+import { apiClient } from '../../services/apiClient';
 
 // ── Types for GHL IRM 5-Step Flow ──────────────────────────────────────────────
 export type { NomineeItem };
@@ -368,9 +367,7 @@ const GhlIrmKycView: React.FC = () => {
 
   const refreshDbKycs = async () => {
     try {
-      const res = await fetch(apiUrl('/irm/kyc/all'), {
-        headers: getAuthHeaders(),
-      });
+      const res = await apiClient.fetchRaw('/irm/kyc/all');
       if (!res.ok) {
         setKycSyncWarning(`Live KYC synchronization failed (HTTP ${res.status}). Retaining cached records.`);
         setIsLiveKycLoaded(false);
@@ -410,9 +407,7 @@ const GhlIrmKycView: React.FC = () => {
         getDeals(tenant?.id),
         getLeads(tenant?.id),
         getCustomers(tenant?.id),
-        fetch(apiUrl('/irm/kyc/all'), {
-          headers: getAuthHeaders(),
-        })
+        apiClient.fetchRaw('/irm/kyc/all')
           .then(async (res): Promise<KycFetchResult> => {
             if (!res.ok) {
               return { isError: true, status: res.status, message: `HTTP ${res.status}` };
@@ -585,7 +580,7 @@ const GhlIrmKycView: React.FC = () => {
                          0;
         let liveRecord: any = null;
         if (targetId) {
-          const res = await fetch(apiUrl(`/irm/kyc/${targetId}`), { headers: getAuthHeaders() });
+          const res = await apiClient.fetchRaw(`/irm/kyc/${targetId}`);
           if (res.ok) {
             const json = await res.json();
             if (json.success && json.data) {
@@ -594,7 +589,7 @@ const GhlIrmKycView: React.FC = () => {
           }
         }
         if (!liveRecord && selectedCustomerDeal.email) {
-          const res = await fetch(apiUrl(`/irm/kyc/by-email?email=${encodeURIComponent(selectedCustomerDeal.email)}`), { headers: getAuthHeaders() });
+          const res = await apiClient.fetchRaw(`/irm/kyc/by-email?email=${encodeURIComponent(selectedCustomerDeal.email)}`);
           if (res.ok) {
             const json = await res.json();
             if (json.success && json.data) {
@@ -606,7 +601,7 @@ const GhlIrmKycView: React.FC = () => {
           const numId = Number.parseInt(String(selectedCustomerDeal.customerId).replace(/\D/g, ''), 10);
           if (numId > 0) {
             try {
-              const res = await fetch(apiUrl(`/irm/kyc/${numId}`), { headers: getAuthHeaders() });
+              const res = await apiClient.fetchRaw(`/irm/kyc/${numId}`);
               if (res.ok) {
                 const json = await res.json();
                 if (json.success && json.data) liveRecord = json.data;
@@ -616,7 +611,7 @@ const GhlIrmKycView: React.FC = () => {
         }
         if (!liveRecord && selectedCustomerDeal.phone && selectedCustomerDeal.phone.trim()) {
           try {
-            const res = await fetch(apiUrl(`/irm/kyc/by-phone?phone=${encodeURIComponent(selectedCustomerDeal.phone.trim())}`), { headers: getAuthHeaders() });
+            const res = await apiClient.fetchRaw(`/irm/kyc/by-phone?phone=${encodeURIComponent(selectedCustomerDeal.phone.trim())}`);
             if (res.ok) {
               const json = await res.json();
               if (json.success && json.data) liveRecord = json.data;
@@ -625,7 +620,7 @@ const GhlIrmKycView: React.FC = () => {
         }
         if (!liveRecord) {
           try {
-            const res = await fetch(apiUrl('/irm/kyc/all'), { headers: getAuthHeaders() });
+            const res = await apiClient.fetchRaw('/irm/kyc/all');
             if (res.ok) {
               const json = await res.json();
               if (json.success && Array.isArray(json.data)) {
@@ -642,7 +637,7 @@ const GhlIrmKycView: React.FC = () => {
                   return false;
                 });
                 if (matched?.id) {
-                  const det = await fetch(apiUrl(`/irm/kyc/${matched.id}`), { headers: getAuthHeaders() });
+                  const det = await apiClient.fetchRaw(`/irm/kyc/${matched.id}`);
                   if (det.ok) {
                     const detJson = await det.json();
                     if (detJson.success && detJson.data) liveRecord = detJson.data;
@@ -785,11 +780,12 @@ const GhlIrmKycView: React.FC = () => {
       fd.append('EntityId', entityId);
       fd.append('File', file);
 
-      const res = await fetch(apiUrl('/documents'), {
+      // No Content-Type: the browser sets the multipart boundary. Longer timeout for uploads.
+      // No Content-Type: the browser sets the multipart boundary. Longer timeout for uploads.
+      const res = await apiClient.fetchRaw('/documents', {
         method: 'POST',
-        headers: getAuthHeaders(), // no Content-Type: the browser sets the multipart boundary
         body: fd,
-      });
+      }, 120000);
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success || !json?.data?.fileUrl) {
         throw new Error(json?.message || `Failed to upload ${category} document.`);
@@ -844,9 +840,9 @@ const GhlIrmKycView: React.FC = () => {
       saveKycLocal(deal.id, data);
 
       const payload = buildAssistedKycPayload(deal, data, docUrls, { isFinalSubmit: false });
-      const res = await fetch(apiUrl('/irm/kyc/assisted-draft'), {
+      const res = await apiClient.fetchRaw('/irm/kyc/assisted-draft', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
@@ -886,9 +882,9 @@ const GhlIrmKycView: React.FC = () => {
           customerConsentDetails: "Customer verbal and electronic consent obtained during assisted KYC session.",
         }
       );
-      const res = await fetch(apiUrl('/irm/kyc/assisted-submit'), {
+      const res = await apiClient.fetchRaw('/irm/kyc/assisted-submit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
@@ -979,12 +975,9 @@ const GhlIrmKycView: React.FC = () => {
 
     if (typeof resolvedKycId === 'number' || /^\d+$/.test(String(resolvedKycId))) {
       try {
-        const res = await fetch(apiUrl(`/irm/kyc/${resolvedKycId}/status`), {
+        const res = await apiClient.fetchRaw(`/irm/kyc/${resolvedKycId}/status`, {
           method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            ...getAuthHeaders(),
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             status: newStatus,
             comment,

@@ -6,7 +6,7 @@ namespace backend.Services.Ai.Tools
     {
         public const string ToolName = "decline_out_of_scope";
         public override string Name => ToolName;
-        public override string Description => "Call this ONLY if the user asks something completely unrelated to NexusSales, CRM, or the company GHL India Ventures (GHL). Questions about GHL are IN-SCOPE.";
+        public override string Description => "Call this ONLY if the user asks something completely unrelated to GHL AURA, CRM, or the company GHL India Ventures (GHL). Questions about GHL are IN-SCOPE.";
         
         public override JsonObject Parameters => new JsonObject
         {

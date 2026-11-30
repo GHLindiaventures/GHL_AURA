@@ -414,12 +414,12 @@ export const BookingsPage: React.FC = () => {
           setLeadsList(prev => prev.map(l => String(l.id) === String(leadObj.id) ? updatedLead : l));
           const numId = parseInt(String(leadObj.id).replace('db-', ''), 10);
           if (!isNaN(numId)) {
-            apiClient.put(`/leads/${numId}`, {
-              name: updatedLead.name,
-              phone: updatedLead.phone,
+            apiClient.put(`/sales-executive/leads/${numId}`, {
               status: 'Booking In Progress',
-              companyId: 2
-            }).catch(() => { });
+            }).catch((err: any) => {
+              console.error('Failed to update lead status after booking', err);
+              toast.error(err?.message || 'Booking saved, but the lead status could not be updated.');
+            });
           }
         }
 

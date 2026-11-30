@@ -179,8 +179,6 @@ const CAPACITY_OPTIONS = [
 
 const JAMIN_BUDGET_OPTIONS = ['₹25L - ₹45L', '₹45L - ₹65L', '₹65L - ₹90L', '₹80L - ₹1.1 Cr', '₹90L+'];
 
-const MOCK_AGENTS = storageService.getMockAgents();
-export { MOCK_AGENTS };
 
 interface LeadsPageProps {
   onNavigate?: (route: string) => void;
@@ -240,6 +238,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
   const [followupPriority, setFollowupPriority] = useState<string>('Medium');
   const [followupNotes, setFollowupNotes] = useState<string>('');
   const [isSavingFollowupActivity, setIsSavingFollowupActivity] = useState<boolean>(false);
+  const [isSavingLead, setIsSavingLead] = useState<boolean>(false);
 
   interface DuplicateCustomerModalData {
     contactId: string;
@@ -559,29 +558,6 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
   };
 
   const loadData = async () => {
-    if (apiClient.isMockMode()) {
-      const updated = storageService.getLeads(tenant?.id);
-      setLeads(updated);
-      const uid = user?.id ? String(user.id) : (user?.email ? user.email.toLowerCase().trim() : '');
-      const tenantId = tenant?.id || tenant?.slug || 'ghl';
-      markRouteSeen(tenantId, uid, 'leads', updated, (l: any) => String(l.id || l.phone || l.name));
-      const allFus = storageService.getFollowups ? storageService.getFollowups(tenant?.id) : [];
-      const pendingFus = (allFus || []).filter((f: any) => f.status === 'Pending');
-      setAllFollowups(pendingFus);
-      setCustomers(storageService.getCustomers ? storageService.getCustomers(tenant?.id) : []);
-      setSelectedLead(prev => {
-        if (!prev) return null;
-        const found = updated.find(l => l.id === prev.id);
-        if (!found || MOVED_LEAD_STATUSES.includes(found.status) || isLeadInFollowupOrMoved(found) || found.status === 'Junk') {
-          setIsDetailDrawerOpen(false);
-          setIsEditDrawerOpen(false);
-          return null;
-        }
-        return found;
-      });
-      return;
-    }
-
     try {
       setLoadError(null);
       const leadsPromise = (async (): Promise<Lead[]> => {
@@ -1144,6 +1120,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
 
   const handleSaveLead = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingLead) return;
     setFormErrorMessage(null);
     if (!formData.name || !formData.phone) {
       const msg = 'Please provide both contact name and phone number.';
@@ -1159,6 +1136,9 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
       showToast(msg);
       return;
     }
+
+    setIsSavingLead(true);
+    try {
 
     // Pull real agent ID and name at save-time to prevent stale/fallback placeholder IDs from leaking
     const resolvedAgentId = (isLeadScopedUser && user?.id)
@@ -1363,7 +1343,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
         id: `aud-${Date.now()}`,
         timestamp: 'Just now',
         actorName: user?.name || resolvedAgentName || 'Admin',
-        actorEmail: user?.email || 'agent@nexus.io',
+        actorEmail: user?.email || 'agent@ghlaura.io',
         action: isUpdated ? 'LEAD_UPDATED' : 'LEAD_CREATED',
         entityType: 'Lead',
         entityId: leadToSave.id,
@@ -1444,6 +1424,9 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
         showToast(`⚠️ ${displayErr}`);
       }
     }
+    } finally {
+      setIsSavingLead(false);
+    }
   };
 
   const handleDeleteLead = async (lead: Lead) => {
@@ -1453,10 +1436,12 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
           const dbId = lead.id.toString().replace('db-', '');
           await apiClient.delete(`/sales-executive/leads/${dbId}`);
         } else {
-          await apiSaveLead({ ...lead, status: 'Junk' }).catch(() => { });
+          await apiSaveLead({ ...lead, status: 'Junk' });
         }
       } catch (err: any) {
         console.error('Failed to delete lead from DB', err);
+        showToast(err?.message || `Failed to delete lead ${lead.name}.`);
+        return;
       }
       storageService.deleteLead(lead.id);
       setLeads(prev => prev.filter(l => l.id !== lead.id));
@@ -1651,7 +1636,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
       id: `aud-${Date.now()}`,
       timestamp: 'Just now',
       actorName: user?.name || 'Agent',
-      actorEmail: user?.email || 'agent@nexus.io',
+      actorEmail: user?.email || 'agent@ghlaura.io',
       action: 'LEADS_BULK_IMPORTED',
       entityType: 'Lead',
       entityId: `batch-${Date.now()}`,
@@ -2515,12 +2500,13 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
             <button
               type="button"
               className="btn btn-secondary"
+              disabled={isSavingLead}
               onClick={() => setIsEditDrawerOpen(false)}
             >
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary">
-              Save Lead Record
+            <button type="submit" className="btn btn-primary" disabled={isSavingLead}>
+              {isSavingLead ? 'Saving...' : 'Save Lead Record'}
             </button>
           </div>
         </form>

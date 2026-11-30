@@ -192,46 +192,63 @@ public class PlatformTicketsController : ControllerBase
             }
         }
 
-        var authorEmail = _currentUser.Email ?? "superadmin@nexusplatform.io";
+        var authorEmail = _currentUser.Email ?? "superadmin@ghlaura.io";
         var authorName = _currentUser.Email ?? "Super Admin";
-
-        var maxId = await _context.PlatformTickets.MaxAsync(t => (int?)t.Id, ct) ?? 0;
-        var ticketNumber = $"INC-{DateTime.UtcNow.Year}-{1001 + maxId}";
-
         var assignedTo = string.IsNullOrWhiteSpace(req.AssignedToName) ? "Platform Operations" : req.AssignedToName.Trim();
 
-        var ticket = new PlatformTicket
+        PlatformTicket? ticket = null;
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            TicketNumber = ticketNumber,
-            Title = req.Title.Trim(),
-            Description = req.Description.Trim(),
-            Category = string.IsNullOrWhiteSpace(req.Category) ? "Telephony / Carrier Trunk" : req.Category.Trim(),
-            Priority = string.IsNullOrWhiteSpace(req.Priority) ? "medium" : req.Priority.Trim().ToLowerInvariant(),
-            Status = "open",
-            TenantId = req.TenantId > 0 ? req.TenantId : null,
-            TenantName = tenantName,
-            TenantSlug = tenantSlug,
-            ReportedByName = string.IsNullOrWhiteSpace(req.ReportedByName) ? authorName : req.ReportedByName.Trim(),
-            ReportedByEmail = string.IsNullOrWhiteSpace(req.ReportedByEmail) ? authorEmail : req.ReportedByEmail.Trim(),
-            AssignedToName = assignedTo,
-            AssignedToEmail = req.AssignedToEmail?.Trim(),
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow,
-            Timeline = new List<PlatformTicketEvent>
-            {
-                new()
-                {
-                    AuthorName = authorName,
-                    AuthorEmail = authorEmail,
-                    Message = $"Incident ticket {ticketNumber} logged and dispatched to {assignedTo}.",
-                    Type = "system_alert",
-                    CreatedAt = DateTime.UtcNow
-                }
-            }
-        };
+            var maxId = await _context.PlatformTickets.MaxAsync(t => (int?)t.Id, ct) ?? 0;
+            var ticketNumber = $"INC-{DateTime.UtcNow.Year}-{1001 + maxId + attempt}";
 
-        _context.PlatformTickets.Add(ticket);
-        await _context.SaveChangesAsync(ct);
+            ticket = new PlatformTicket
+            {
+                TicketNumber = ticketNumber,
+                Title = req.Title.Trim(),
+                Description = req.Description.Trim(),
+                Category = string.IsNullOrWhiteSpace(req.Category) ? "Telephony / Carrier Trunk" : req.Category.Trim(),
+                Priority = string.IsNullOrWhiteSpace(req.Priority) ? "medium" : req.Priority.Trim().ToLowerInvariant(),
+                Status = "open",
+                TenantId = req.TenantId > 0 ? req.TenantId : null,
+                TenantName = tenantName,
+                TenantSlug = tenantSlug,
+                ReportedByName = string.IsNullOrWhiteSpace(req.ReportedByName) ? authorName : req.ReportedByName.Trim(),
+                ReportedByEmail = string.IsNullOrWhiteSpace(req.ReportedByEmail) ? authorEmail : req.ReportedByEmail.Trim(),
+                AssignedToName = assignedTo,
+                AssignedToEmail = req.AssignedToEmail?.Trim(),
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow,
+                Timeline = new List<PlatformTicketEvent>
+                {
+                    new()
+                    {
+                        AuthorName = authorName,
+                        AuthorEmail = authorEmail,
+                        Message = $"Incident ticket {ticketNumber} logged and dispatched to {assignedTo}.",
+                        Type = "system_alert",
+                        CreatedAt = DateTime.UtcNow
+                    }
+                }
+            };
+
+            _context.PlatformTickets.Add(ticket);
+            try
+            {
+                await _context.SaveChangesAsync(ct);
+                break;
+            }
+            catch (DbUpdateException ex) when (attempt < 2 && IsUniqueViolation(ex))
+            {
+                _context.ChangeTracker.Clear();
+                ticket = null;
+            }
+        }
+
+        if (ticket == null)
+        {
+            return Conflict(ApiResponse<PlatformTicketDto>.FailureResult("Could not allocate a unique ticket number. Please try again."));
+        }
 
         _context.AuditLogs.Add(new AuditLog
         {
@@ -283,7 +300,7 @@ public class PlatformTicketsController : ControllerBase
             ticket.ResolvedAt = null;
         }
 
-        var authorEmail = _currentUser.Email ?? "superadmin@nexusplatform.io";
+        var authorEmail = _currentUser.Email ?? "superadmin@ghlaura.io";
         var authorName = _currentUser.Email ?? "Super Admin";
 
         var isReopen = (oldStatus == "resolved" || oldStatus == "closed") && (nextStatus == "open" || nextStatus == "in_progress" || nextStatus == "escalated");
@@ -344,7 +361,7 @@ public class PlatformTicketsController : ControllerBase
         ticket.Priority = nextPriority;
         ticket.UpdatedAt = DateTime.UtcNow;
 
-        var authorEmail = _currentUser.Email ?? "superadmin@nexusplatform.io";
+        var authorEmail = _currentUser.Email ?? "superadmin@ghlaura.io";
         var authorName = _currentUser.Email ?? "Super Admin";
 
         ticket.Timeline.Add(new PlatformTicketEvent
@@ -400,7 +417,7 @@ public class PlatformTicketsController : ControllerBase
         ticket.AssignedToEmail = req.AssignedToEmail?.Trim();
         ticket.UpdatedAt = DateTime.UtcNow;
 
-        var authorEmail = _currentUser.Email ?? "superadmin@nexusplatform.io";
+        var authorEmail = _currentUser.Email ?? "superadmin@ghlaura.io";
         var authorName = _currentUser.Email ?? "Super Admin";
 
         ticket.Timeline.Add(new PlatformTicketEvent
@@ -450,7 +467,7 @@ public class PlatformTicketsController : ControllerBase
             return NotFound(ApiResponse<PlatformTicketDto>.FailureResult($"Ticket \"{id}\" not found."));
         }
 
-        var authorEmail = _currentUser.Email ?? "superadmin@nexusplatform.io";
+        var authorEmail = _currentUser.Email ?? "superadmin@ghlaura.io";
         var authorName = _currentUser.Email ?? "Super Admin";
 
         ticket.Timeline.Add(new PlatformTicketEvent
@@ -500,7 +517,7 @@ public class PlatformTicketsController : ControllerBase
             EntityType = "PlatformTicket",
             EntityId = ticket.TicketNumber,
             ActorName = _currentUser.Email ?? "Super Admin",
-            ActorEmail = _currentUser.Email ?? "superadmin@nexusplatform.io",
+            ActorEmail = _currentUser.Email ?? "superadmin@ghlaura.io",
             CompanyId = ticket.TenantId,
             Details = $"Ticket {ticket.TicketNumber} deleted by Super Admin.",
             Module = "SupportDesk",
@@ -560,5 +577,15 @@ public class PlatformTicketsController : ControllerBase
                 CreatedAt = e.CreatedAt
             }).ToList() ?? new List<TicketTimelineEventDto>()
         };
+    }
+
+    private static bool IsUniqueViolation(DbUpdateException ex)
+    {
+        for (Exception? e = ex; e != null; e = e.InnerException)
+        {
+            if (e is Npgsql.PostgresException pg && pg.SqlState == "23505")
+                return true;
+        }
+        return false;
     }
 }

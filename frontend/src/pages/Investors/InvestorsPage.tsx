@@ -16,6 +16,7 @@ import { ErrorAlertBanner } from '../../components/common/ErrorAlertBanner';
 import { Investor360Modal } from './Investor360Modal';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
 import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
+import { toast } from '../../context/ToastContext';
 import './InvestorsPage.css';
 
 // ─── Form state shape ────────────────────────────────────────────────────────
@@ -365,10 +366,16 @@ export const InvestorsPage: React.FC = () => {
   };
 
   // ── Delete handler ────────────────────────────────────────────────────────
-  const handleDeleteInvestor = (inv: Investor) => {
+  const handleDeleteInvestor = async (inv: Investor) => {
     if (!window.confirm(`Delete investor "${inv.name}"? This cannot be undone.`)) return;
-    apiDeleteInvestor(inv.id).catch(console.error);
-    if (selectedInvestor?.id === inv.id) setSelectedInvestor(null);
+    try {
+      await apiDeleteInvestor(inv.id);
+      if (selectedInvestor?.id === inv.id) setSelectedInvestor(null);
+      toast.success(`Investor "${inv.name}" deleted.`);
+    } catch (err: any) {
+      console.error('Failed to delete investor:', err);
+      toast.error(err?.message || 'Failed to delete investor.');
+    }
   };
 
   // ── Table columns ─────────────────────────────────────────────────────────

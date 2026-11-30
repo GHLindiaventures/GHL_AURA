@@ -25,7 +25,6 @@ import { DataTable, Column, RowAction } from '../../components/common/DataTable'
 import { FilterBar } from '../../components/common/FilterBar';
 import { Drawer } from '../../components/common/Drawer';
 import { Modal } from '../../components/common/Modal';
-import { getAuthHeaders } from '../../utils/authHeaders';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
 import { formatDateYMD, getPresetDates } from '../../utils/dateUtils';
 import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
@@ -94,9 +93,7 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
 
   const loadActiveCoverages = async () => {
     try {
-      const res = await fetch('/api/irm/admin/coverage/active', {
-        headers: getAuthHeaders(),
-      });
+      const res = await apiClient.fetchRaw('/irm/admin/coverage/active');
       if (res.ok) {
         const json = await res.json();
         if (json?.data) {
@@ -122,9 +119,9 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
 
     setIsSubmittingCoverage(true);
     try {
-      const res = await fetch('/api/irm/admin/reassign', {
+      const res = await apiClient.fetchRaw('/irm/admin/reassign', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fromIrmId: Number(fromIrmId),
           toIrmId: Number(toIrmId),
@@ -153,18 +150,21 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
 
   const handleEndCoverage = async (coverageId: number) => {
     try {
-      const res = await fetch('/api/irm/admin/coverage/end', {
+      const res = await apiClient.fetchRaw('/irm/admin/coverage/end', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ coverageId }),
       });
-      const json = await res.json();
-      if (res.ok && json.success) {
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
         await loadActiveCoverages();
         await loadData();
+      } else {
+        setCoverageError(json?.message || 'Failed to end coverage.');
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error('Failed to end coverage', e);
+      setCoverageError(e?.message || 'Failed to end coverage.');
     }
   };
 
@@ -329,20 +329,6 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
   };
 
   const loadData = async () => {
-    if (apiClient.isMockMode()) {
-      setLoadError(null);
-      const allLeads = storageService.getLeads(tenant?.id);
-      setLeads(allLeads);
-      const uid = user?.id ? String(user.id) : (user?.email ? user.email.toLowerCase().trim() : '');
-      const tenantId = tenant?.id || tenant?.slug || 'ghl';
-      markRouteSeen(tenantId, uid, 'assigned-leads', allLeads, (l: any) => String(l.id || l.phone || l.name));
-      setSelectedLead(prev => {
-        if (!prev) return null;
-        return allLeads.find(l => l.id === prev.id) || null;
-      });
-      return;
-    }
-
     try {
       setLoadError(null);
       const res = await apiClient.get<any>('/sales-executive/leads?page=1&pageSize=1000&status=all&assignment=assigned');

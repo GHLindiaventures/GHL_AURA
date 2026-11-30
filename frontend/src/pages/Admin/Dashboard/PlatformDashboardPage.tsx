@@ -97,6 +97,7 @@ export const PlatformDashboardPage: React.FC<PlatformDashboardPageProps> = ({ on
   useEffect(() => {
     let isMounted = true;
     const refreshCallMetrics = async () => {
+      if (document.hidden) return;
       try {
         const liveCalls = await superAdminService.fetchCallsTodayMetricsFromApi();
         if (liveCalls && isMounted) {
@@ -105,15 +106,29 @@ export const PlatformDashboardPage: React.FC<PlatformDashboardPageProps> = ({ on
             callsToday: liveCalls.callsToday,
             callsConnected: liveCalls.callsConnected,
           }));
+          setLoadError(prev => (prev === 'Could not refresh live call telemetry.' ? null : prev));
         }
       } catch (err) {
         console.warn('Could not refresh real-time call telemetry:', err);
+        if (isMounted) {
+          setLoadError(prev => prev || 'Could not refresh live call telemetry.');
+        }
       }
     };
 
-    const intervalId = setInterval(refreshCallMetrics, 10000);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        void refreshCallMetrics();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const intervalId = setInterval(() => {
+      void refreshCallMetrics();
+    }, 30000);
     return () => {
       isMounted = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       clearInterval(intervalId);
     };
   }, []);

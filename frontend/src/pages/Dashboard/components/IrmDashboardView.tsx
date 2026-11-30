@@ -34,8 +34,6 @@ import {
   getIrmOtherRecords,
 } from '../../../services/ghlApiService';
 import { fetchIrmAllLeads, IrmAllLeadsSummary } from '../../../services/irmAllLeadsService';
-import { apiUrl } from '../../../utils/apiUrl';
-import { getAuthHeaders } from '../../../utils/authHeaders';
 import { formatSmartScheduleDate, isDateToday, isDateOverdue, isDateDueTodayOrOverdue } from '../../../utils/dateUtils';
 import { getAgentRoleInfo, getAssigningSalesAgentInfo } from '../../../utils/agentRoleUtils';
 import {
@@ -50,6 +48,7 @@ import {
 } from '../../../types';
 import { StatusChip } from '../../../components/common/StatusChip';
 import './IrmDashboardView.css';
+import { apiClient } from '../../../services/apiClient';
 
 interface IrmDashboardViewProps {
   onNavigate: (route: string) => void;
@@ -141,9 +140,7 @@ export const IrmDashboardView: React.FC<IrmDashboardViewProps> = ({
 
       // Fetch live KYC records from backend
       try {
-        const kycRes = await fetch(apiUrl('/irm/kyc/all'), {
-          headers: getAuthHeaders(),
-        });
+        const kycRes = await apiClient.fetchRaw('/irm/kyc/all');
         if (kycRes.ok) {
           const kycJson = await kycRes.json();
           if (kycJson?.success && Array.isArray(kycJson.data)) {

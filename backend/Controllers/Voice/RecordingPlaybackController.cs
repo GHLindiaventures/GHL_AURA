@@ -67,9 +67,18 @@ public class RecordingPlaybackController : ControllerBase
         if (callRecord == null)
             return NotFound("Call record not found.");
 
-        // Authorization: only agents from the same company (or super_admin) can access recordings
-        if (role != "super_admin" && companyId.HasValue && callRecord.CompanyId != companyId.Value)
-            return StatusCode(403, "Access denied.");
+        // Authorization: super_admin may access any recording. Everyone else must be in the call's
+        // company AND either be the agent on the call or hold a supervisory role.
+        if (role != "super_admin")
+        {
+            if (!companyId.HasValue || callRecord.CompanyId != companyId.Value)
+                return StatusCode(403, "Access denied.");
+
+            var isSupervisor = role is "company_admin" or "admin" or "ghl_admin" or "sales_manager";
+            var isOwnCall = agentId.HasValue && callRecord.AgentId == agentId.Value;
+            if (!isSupervisor && !isOwnCall)
+                return StatusCode(403, "Access denied.");
+        }
 
         if (string.IsNullOrWhiteSpace(callRecord.RecordingUrl) || !callRecord.RecordingUrl.StartsWith("recording:"))
             return NotFound("No recording available for this call.");

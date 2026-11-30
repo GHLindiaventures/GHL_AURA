@@ -321,7 +321,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         <div className="meeting-title-box">
           <div className="meeting-brand-pill">
             <span className="meeting-pulse-indicator" />
-            <span className="meeting-brand-text">NexusLive Meeting</span>
+            <span className="meeting-brand-text">GHL AURA Live Meeting</span>
           </div>
           <span className="meeting-mode-badge">{callMode === 'video' ? 'Video Conference' : 'Audio Call'}</span>
         </div>

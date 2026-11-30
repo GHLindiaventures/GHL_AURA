@@ -22,6 +22,7 @@ import {
   adminKanbanService,
 } from '../../services/adminKanbanService';
 import { useAuth } from '../../context/AuthContext';
+import { toast } from '../../context/ToastContext';
 
 interface ActivityLogDrawerProps {
   card: AdminKanbanCard | null;
@@ -41,6 +42,7 @@ export const ActivityLogDrawer: React.FC<ActivityLogDrawerProps> = ({
   const { user } = useAuth();
   const [newNote, setNewNote] = useState('');
   const [actionType, setActionType] = useState<ActivityLogItem['type']>('note');
+  const [isSaving, setIsSaving] = useState(false);
 
   if (!card) return null;
 
@@ -56,33 +58,46 @@ export const ActivityLogDrawer: React.FC<ActivityLogDrawerProps> = ({
 
   const daysInStage = getDaysInStage();
 
-  const handleStageChange = (newStageId: string) => {
-    if (newStageId === card.stageId) return;
-    const updated = adminKanbanService.updateCardStage(
-      card.id,
-      newStageId,
-      user?.name || 'Admin',
-      user?.role?.name || 'Company Admin'
-    );
-    if (updated) {
-      onCardUpdated(updated);
+  const handleStageChange = async (newStageId: string) => {
+    if (newStageId === card.stageId || isSaving) return;
+    setIsSaving(true);
+    try {
+      const updated = await adminKanbanService.updateCardStageAsync(
+        card.id,
+        newStageId,
+        user?.name || 'Admin',
+        user?.role?.name || 'Company Admin'
+      );
+      if (updated) {
+        onCardUpdated(updated);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to update stage.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const handleAddActivity = (e: React.FormEvent) => {
+  const handleAddActivity = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNote.trim()) return;
+    if (!newNote.trim() || isSaving) return;
+    setIsSaving(true);
+    try {
+      const updated = await adminKanbanService.addActivityLogAsync(card.id, {
+        performedBy: user?.name || 'Admin',
+        performedByRole: user?.role?.name || 'Company Admin',
+        type: actionType,
+        details: newNote.trim(),
+      });
 
-    const updated = adminKanbanService.addActivityLog(card.id, {
-      performedBy: user?.name || 'Admin',
-      performedByRole: user?.role?.name || 'Company Admin',
-      type: actionType,
-      details: newNote.trim(),
-    });
-
-    if (updated) {
-      onCardUpdated(updated);
-      setNewNote('');
+      if (updated) {
+        onCardUpdated(updated);
+        setNewNote('');
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to log activity.');
+    } finally {
+      setIsSaving(false);
     }
   };
 

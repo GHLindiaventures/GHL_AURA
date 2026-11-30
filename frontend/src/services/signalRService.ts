@@ -5,6 +5,7 @@ import {
   HubConnectionState,
 } from '@microsoft/signalr';
 import { getAuthToken } from '../utils/authHeaders';
+import { apiClient } from './apiClient';
 
 export type SignalREventCallback = (...args: any[]) => void;
 
@@ -34,8 +35,10 @@ class SignalRService {
     this.isConnecting = true;
 
     try {
+      const apiBase = apiClient.getBaseUrl().replace(/\/api\/?$/, '');
+      const hubUrl = `${apiBase}/hubs/platform`;
       this.connection = new HubConnectionBuilder()
-        .withUrl('/hubs/platform', {
+        .withUrl(hubUrl, {
           accessTokenFactory: () => getAuthToken() || '',
         })
         .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])

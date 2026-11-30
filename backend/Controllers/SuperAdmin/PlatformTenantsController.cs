@@ -406,6 +406,17 @@ public class PlatformTenantsController : ControllerBase
         var tenantName = tenant.Name;
         var tenantId = tenant.Id;
 
+        // Hard delete would cascade away business data. Only empty tenants can be deleted;
+        // anything with users or CRM records must be deactivated instead.
+        var hasData =
+            await _context.Users.AnyAsync(u => u.CompanyId == tenantId, ct) ||
+            await _context.Leads.AnyAsync(l => l.CompanyId == tenantId, ct) ||
+            await _context.Customers.AnyAsync(c => c.CompanyId == tenantId, ct) ||
+            await _context.JaminBookings.AnyAsync(b => b.CompanyId == tenantId, ct) ||
+            await _context.GhlDeals.AnyAsync(d => d.CompanyId == tenantId, ct);
+        if (hasData)
+            return Conflict(ApiResponse<bool>.FailureResult($"Tenant '{tenantName}' has users, leads, customers, bookings or deals and cannot be deleted. Deactivate it instead."));
+
         _context.Tenants.Remove(tenant);
 
         _context.AuditLogs.Add(new AuditLog

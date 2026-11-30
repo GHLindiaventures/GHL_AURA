@@ -5,6 +5,7 @@ using backend.DTOs.Common;
 using backend.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace backend.Controllers;
 
@@ -71,6 +72,7 @@ public class MfaController : ControllerBase
     /// </summary>
     [HttpPost("verify-setup")]
     [Authorize]
+    [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(ApiResponse<MfaVerifySetupResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<ApiResponse<MfaVerifySetupResponseDto>>> VerifySetup(
@@ -98,6 +100,7 @@ public class MfaController : ControllerBase
     /// </summary>
     [HttpPost("verify")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(ApiResponse<LoginResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<ApiResponse<LoginResponseDto>>> VerifyLogin(
@@ -126,6 +129,7 @@ public class MfaController : ControllerBase
     /// </summary>
     [HttpPost("recovery")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(ApiResponse<LoginResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<ApiResponse<LoginResponseDto>>> VerifyRecoveryLogin(

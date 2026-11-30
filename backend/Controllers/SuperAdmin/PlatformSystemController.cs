@@ -15,6 +15,7 @@ using backend.Models.Entities;
 using backend.Models.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
@@ -60,27 +61,35 @@ public class PlatformSystemController : ControllerBase
     [HttpGet("~/api/announcements/active")]
     [HttpGet("announcements/active")]
     [AllowAnonymous]
+    [EnableRateLimiting("public")]
     public async Task<ActionResult<ApiResponse<List<AnnouncementResponseDto>>>> GetActiveAnnouncements(
         [FromQuery] string? tenantId,
         [FromQuery] string? role,
         [FromServices] Microsoft.Extensions.Caching.Memory.IMemoryCache? cache = null,
         CancellationToken ct = default)
     {
+        // Tenant-targeted announcements are only visible to authenticated users of that tenant
+        // (super admins may preview any tenant via ?tenantId=). Anonymous callers only get global ones.
         int? effectiveTenantId = null;
-        if (!string.IsNullOrWhiteSpace(tenantId) && int.TryParse(tenantId, out var tid))
+        var isSuperAdminCaller = _currentUser.IsAuthenticated && _currentUser.Role == "super_admin";
+        if (isSuperAdminCaller)
         {
-            effectiveTenantId = tid;
+            if (!string.IsNullOrWhiteSpace(tenantId) && int.TryParse(tenantId, out var tid))
+            {
+                effectiveTenantId = tid;
+            }
         }
-        else if (_currentUser.IsAuthenticated && _currentUser.CompanyId.HasValue && _currentUser.Role != "super_admin")
+        else if (_currentUser.IsAuthenticated && _currentUser.CompanyId.HasValue)
         {
             effectiveTenantId = _currentUser.CompanyId.Value;
         }
+        var globalOnly = !isSuperAdminCaller && !effectiveTenantId.HasValue;
 
         string? effectiveRole = !string.IsNullOrWhiteSpace(role)
             ? role.ToLowerInvariant()
             : (_currentUser.IsAuthenticated ? _currentUser.Role?.ToLowerInvariant() : null);
 
-        var cacheKey = $"announcements_active_{effectiveTenantId?.ToString() ?? "all"}_{effectiveRole ?? "all"}";
+        var cacheKey = $"announcements_active_{(globalOnly ? "global" : effectiveTenantId?.ToString() ?? "all")}_{effectiveRole ?? "all"}";
         if (cache != null && cache.TryGetValue(cacheKey, out List<AnnouncementResponseDto>? cached) && cached != null)
         {
             return Ok(ApiResponse<List<AnnouncementResponseDto>>.SuccessResult(cached));
@@ -94,6 +103,10 @@ public class PlatformSystemController : ControllerBase
         if (effectiveTenantId.HasValue)
         {
             query = query.Where(a => !a.TargetTenantId.HasValue || a.TargetTenantId.Value == effectiveTenantId.Value);
+        }
+        else if (globalOnly)
+        {
+            query = query.Where(a => !a.TargetTenantId.HasValue);
         }
 
         if (!string.IsNullOrEmpty(effectiveRole) && effectiveRole != "super_admin")
@@ -504,6 +517,7 @@ public class PlatformSystemController : ControllerBase
 
     [HttpGet("maintenance")]
     [AllowAnonymous]
+    [EnableRateLimiting("public")]
     public async Task<ActionResult<ApiResponse<MaintenanceModeDto>>> GetMaintenanceMode(CancellationToken ct = default)
     {
         var setting = await _context.PlatformSettings
@@ -515,20 +529,36 @@ public class PlatformSystemController : ControllerBase
             {
                 Enabled = false,
                 Message = "Platform under scheduled maintenance.",
-                BypassSecret = "nexus-admin-2026"
+                BypassSecret = string.Empty
             };
             return Ok(ApiResponse<MaintenanceModeDto>.SuccessResult(defaultDto));
         }
 
+        MaintenanceModeDto result;
         try
         {
-            var dto = JsonSerializer.Deserialize<MaintenanceModeDto>(setting.Value, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-            return Ok(ApiResponse<MaintenanceModeDto>.SuccessResult(dto ?? new MaintenanceModeDto()));
+            result = JsonSerializer.Deserialize<MaintenanceModeDto>(setting.Value, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                     ?? new MaintenanceModeDto();
         }
         catch
         {
-            return Ok(ApiResponse<MaintenanceModeDto>.SuccessResult(new MaintenanceModeDto()));
+            result = new MaintenanceModeDto();
         }
+
+        // The bypass secret is only ever returned to super admins; anonymous / tenant callers
+        // only need to know whether maintenance is on and what to display.
+        var isSuperAdmin = _currentUser.IsAuthenticated
+            && string.Equals(_currentUser.Role, "super_admin", StringComparison.OrdinalIgnoreCase);
+        if (!isSuperAdmin)
+        {
+            result.BypassSecret = string.Empty;
+        }
+        else if (!MaintenanceModeDto.IsUsableBypassSecret(result.BypassSecret))
+        {
+            result.BypassSecret = string.Empty;
+        }
+
+        return Ok(ApiResponse<MaintenanceModeDto>.SuccessResult(result));
     }
 
     [HttpPut("maintenance")]
@@ -540,11 +570,25 @@ public class PlatformSystemController : ControllerBase
         var setting = await _context.PlatformSettings
             .FirstOrDefaultAsync(s => s.Key == "maintenance_mode", ct);
 
+        // Keep the previously configured bypass secret unless a new one is supplied.
+        // Empty means bypass disabled; the legacy public default is never kept.
+        string existingSecret = string.Empty;
+        if (setting != null && !string.IsNullOrWhiteSpace(setting.Value))
+        {
+            try
+            {
+                existingSecret = JsonSerializer.Deserialize<MaintenanceModeDto>(setting.Value, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })?.BypassSecret ?? string.Empty;
+            }
+            catch { existingSecret = string.Empty; }
+        }
+        var newSecret = req.BypassSecret ?? existingSecret;
+        if (!MaintenanceModeDto.IsUsableBypassSecret(newSecret)) newSecret = string.Empty;
+
         var dto = new MaintenanceModeDto
         {
             Enabled = req.Enabled,
             Message = req.Message ?? "Platform under scheduled maintenance.",
-            BypassSecret = req.BypassSecret ?? "nexus-admin-2026",
+            BypassSecret = newSecret,
             StartTime = req.StartTime,
             EndTime = req.EndTime
         };
@@ -1023,7 +1067,7 @@ public class PlatformSystemController : ControllerBase
         {
             exportedAt = DateTime.UtcNow.ToString("o"),
             exportedBy = _currentUser.Email ?? "Super Admin",
-            platformVersion = "NexusSales Enterprise v2.4",
+            platformVersion = "GHL AURA Enterprise v2.4",
             environment = "Production",
             stats = new
             {
@@ -1442,7 +1486,7 @@ public class PlatformSystemController : ControllerBase
         {
             config = new GlobalConfigDto
             {
-                PlatformName = "NexusSales Enterprise",
+                PlatformName = "GHL AURA Enterprise",
                 SupportEmail = "support@ghlindiaventures.com",
                 DefaultTimezone = "Asia/Kolkata (IST)",
                 SessionTimeoutMinutes = 60,
@@ -1619,7 +1663,7 @@ public class PlatformSystemController : ControllerBase
         var authorName = _currentUser.Email ?? "Super Admin";
         var timestamp = DateTime.UtcNow;
         var backupId = $"snap-{Guid.NewGuid():N}"[..12];
-        var filename = $"nexus-backup-{timestamp:yyyyMMdd-HHmmss}.json";
+        var filename = $"ghl-aura-backup-{timestamp:yyyyMMdd-HHmmss}.json";
 
         // Query key table stats
         var tenants = await _context.Tenants.AsNoTracking().ToListAsync(ct);
@@ -1657,7 +1701,7 @@ public class PlatformSystemController : ControllerBase
             {
                 id = backupId,
                 filename = filename,
-                platformName = "NexusSales Enterprise Multi-Tenant Platform",
+                platformName = "GHL AURA Enterprise Multi-Tenant Platform",
                 databaseEngine = "PostgreSQL (DigitalOcean Managed)",
                 generatedBy = authorName,
                 generatedAt = timestamp.ToString("o"),
@@ -1719,7 +1763,7 @@ public class PlatformSystemController : ControllerBase
             EntityType = "BackupSnapshot",
             EntityId = backupId,
             ActorName = authorName,
-            ActorEmail = _currentUser.Email ?? "superadmin@nexusplatform.io",
+            ActorEmail = _currentUser.Email ?? "superadmin@ghlaura.io",
             Details = $"Generated database backup snapshot \"{filename}\" ({formattedSize}, {totalRecords} records across {tableCounts.Count} tables).",
             Module = "System",
             Status = "success",
@@ -1786,7 +1830,7 @@ public class PlatformSystemController : ControllerBase
             EntityType = "BackupSnapshot",
             EntityId = id,
             ActorName = _currentUser.Email ?? "Super Admin",
-            ActorEmail = _currentUser.Email ?? "superadmin@nexusplatform.io",
+            ActorEmail = _currentUser.Email ?? "superadmin@ghlaura.io",
             Details = $"Deleted platform backup snapshot \"{snapshot.Filename}\".",
             Module = "System",
             Status = "success",
@@ -1814,6 +1858,12 @@ public class PlatformSystemController : ControllerBase
             Path.Combine(AppContext.BaseDirectory, "error_log.txt"),
             Path.Combine(Directory.GetCurrentDirectory(), "error_log.txt")
         };
+
+        if (!candidates.Any(System.IO.File.Exists))
+        {
+            return Ok(ApiResponse<List<ServerLogEntryDto>>.SuccessResult(logs,
+                "No local error log file is configured. Server errors are written to the application's structured log output."));
+        }
 
         foreach (var path in candidates)
         {
@@ -1927,7 +1977,7 @@ public class PlatformSystemController : ControllerBase
             EntityType = "System",
             EntityId = "server_logs",
             ActorName = _currentUser.Email ?? "Super Admin",
-            ActorEmail = _currentUser.Email ?? "superadmin@nexusplatform.io",
+            ActorEmail = _currentUser.Email ?? "superadmin@ghlaura.io",
             Details = "Super Admin purged server exception error logs.",
             Module = "System",
             Status = "success",
@@ -1953,7 +2003,7 @@ public class PlatformSystemController : ControllerBase
         }
 
         var bytes = await System.IO.File.ReadAllBytesAsync(path, ct);
-        return File(bytes, "text/plain", $"nexus_error_log_{DateTime.UtcNow:yyyyMMdd_HHmm}.txt");
+        return File(bytes, "text/plain", $"ghl_aura_error_log_{DateTime.UtcNow:yyyyMMdd_HHmm}.txt");
     }
 
     // ── DATABASE CONNECTION POOL & QUERY HEALTH RADAR ──────────────────────────
@@ -2094,7 +2144,7 @@ public class PlatformSystemController : ControllerBase
             EntityType = "Database",
             EntityId = "postgres_pool",
             ActorName = _currentUser.Email ?? "Super Admin",
-            ActorEmail = _currentUser.Email ?? "superadmin@nexusplatform.io",
+            ActorEmail = _currentUser.Email ?? "superadmin@ghlaura.io",
             Details = $"Super Admin pruned idle PostgreSQL connections. {terminatedCount} idle slots released to pool.",
             Module = "System",
             Status = "success",
@@ -2215,7 +2265,7 @@ public class PlatformSystemController : ControllerBase
             EntityType = "BackgroundJob",
             EntityId = jobId,
             ActorName = _currentUser.Email ?? "Super Admin",
-            ActorEmail = _currentUser.Email ?? "superadmin@nexusplatform.io",
+            ActorEmail = _currentUser.Email ?? "superadmin@ghlaura.io",
             Details = $"Super Admin manually triggered background service \"{jobName}\". Completed in {sw.ElapsedMilliseconds}ms with {processed} items processed.",
             Module = "System",
             Status = "success",
@@ -2282,7 +2332,7 @@ public class PlatformSystemController : ControllerBase
             new()
             {
                 Id = "snap-init-01",
-                Filename = $"nexus-backup-{now.AddDays(-1):yyyyMMdd-040000}.json",
+                Filename = $"ghl-aura-backup-{now.AddDays(-1):yyyyMMdd-040000}.json",
                 Description = "Automated daily system snapshot before digitalocean pool sync",
                 CreatedBy = "Automated System Snapshot Engine",
                 CreatedAt = now.AddDays(-1),

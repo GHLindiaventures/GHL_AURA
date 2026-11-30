@@ -229,7 +229,7 @@ h6 {
   transition: background-color 5000s ease-in-out 0s;
 }
 
-/* Glass Auth Inputs Autofill Overrides (NexusSales Login) */
+/* Glass Auth Inputs Autofill Overrides (GHL AURA Login) */
 .auth-input-field:-webkit-autofill,
 .form-input.auth-input-field:-webkit-autofill {
   -webkit-text-fill-color: #ffffff !important;

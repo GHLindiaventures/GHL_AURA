@@ -35,11 +35,6 @@ export const CallHistoryPage: React.FC = () => {
   const [dateTo, setDateTo] = useState<string>('');
 
   const loadData = async () => {
-    if (isMockMode()) {
-      setCalls(storageService.getCalls(tenant?.id));
-      setUsers(storageService.getUsers(tenant?.slug));
-      return;
-    }
     try {
       const [callsData, consultationsData, fetchedUsers] = await Promise.all([
         getCalls(tenant?.id),

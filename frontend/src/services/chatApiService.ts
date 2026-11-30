@@ -1,5 +1,4 @@
 import { apiClient } from './apiClient';
-import { getAuthHeaders } from '../utils/authHeaders';
 import { ChatConversation, ChatMessage, ChatAttachment } from '../types';
 
 export interface CreateConversationPayload {
@@ -93,18 +92,7 @@ class ChatApiService {
     const formData = new FormData();
     formData.append('file', file);
 
-    const res = await fetch('/api/chat/upload', {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: formData,
-    });
-
-    if (!res.ok) {
-      throw new Error(`Upload failed with status ${res.status}`);
-    }
-
-    const data = await res.json();
-    return data;
+    return apiClient.postFormData<ChatAttachment>('/chat/upload', formData);
   }
 }
 

@@ -8,6 +8,7 @@ using backend.Services.Implementations;
 using backend.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 
@@ -20,12 +21,14 @@ public class IrmKycController : ControllerBase
     private readonly IKycService _kycService;
     private readonly IOtpService _otpService;
     private readonly ApplicationDbContext _db;
+    private readonly ILogger<IrmKycController> _logger;
 
-    public IrmKycController(IKycService kycService, IOtpService otpService, ApplicationDbContext db)
+    public IrmKycController(IKycService kycService, IOtpService otpService, ApplicationDbContext db, ILogger<IrmKycController> logger)
     {
         _kycService = kycService;
         _otpService = otpService;
         _db = db;
+        _logger = logger;
     }
 
     private async Task<bool> HasKycVerifyPermissionAsync(int userId, int companyId, CancellationToken ct)
@@ -203,6 +206,7 @@ public class IrmKycController : ControllerBase
 
     [HttpGet("public/{token}")]
     [AllowAnonymous]
+    [EnableRateLimiting("public")]
     public async Task<IActionResult> GetByToken(string token, CancellationToken ct)
     {
         var result = await _kycService.GetByTokenAsync(token, ct);
@@ -214,6 +218,7 @@ public class IrmKycController : ControllerBase
 
     [HttpPost("submit")]
     [AllowAnonymous]
+    [EnableRateLimiting("public")]
     public async Task<IActionResult> SubmitKyc([FromBody] SubmitKycDto dto, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(dto.Token))
@@ -313,7 +318,7 @@ public class IrmKycController : ControllerBase
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[SaveAssistedDraft] Deal link warning: {ex.Message}");
+                    _logger.LogWarning(ex, "[SaveAssistedDraft] Deal link warning");
                 }
             }
 
@@ -321,8 +326,8 @@ public class IrmKycController : ControllerBase
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[SaveAssistedDraft] Error: {ex}");
-            return StatusCode(StatusCodes.Status500InternalServerError, ApiResponse<KycDto>.ErrorResponse($"Error saving assisted draft: {ex.Message}"));
+            _logger.LogError(ex, "[SaveAssistedDraft] Error saving assisted KYC draft");
+            return StatusCode(StatusCodes.Status500InternalServerError, ApiResponse<KycDto>.ErrorResponse("An error occurred while saving the assisted KYC draft."));
         }
     }
 
@@ -391,7 +396,7 @@ public class IrmKycController : ControllerBase
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[SubmitAssistedKyc] Deal link warning: {ex.Message}");
+                    _logger.LogWarning(ex, "[SubmitAssistedKyc] Deal link warning");
                 }
             }
 
@@ -399,8 +404,8 @@ public class IrmKycController : ControllerBase
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[SubmitAssistedKyc] Error: {ex}");
-            return StatusCode(StatusCodes.Status500InternalServerError, ApiResponse<KycDto>.ErrorResponse($"Error submitting assisted KYC: {ex.Message}"));
+            _logger.LogError(ex, "[SubmitAssistedKyc] Error submitting assisted KYC");
+            return StatusCode(StatusCodes.Status500InternalServerError, ApiResponse<KycDto>.ErrorResponse("An error occurred while submitting assisted KYC."));
         }
     }
 
@@ -431,6 +436,7 @@ public class IrmKycController : ControllerBase
 
     [HttpPost("otp/send")]
     [AllowAnonymous]
+    [EnableRateLimiting("otp")]
     public async Task<IActionResult> SendOtp([FromBody] SendKycOtpRequestDto dto, CancellationToken ct)
     {
         var result = await _otpService.SendKycOtpAsync(dto, ct);
@@ -442,6 +448,7 @@ public class IrmKycController : ControllerBase
 
     [HttpPost("otp/verify")]
     [AllowAnonymous]
+    [EnableRateLimiting("otp")]
     public async Task<IActionResult> VerifyOtp([FromBody] VerifyKycOtpRequestDto dto, CancellationToken ct)
     {
         var result = await _otpService.VerifyKycOtpAsync(dto, ct);

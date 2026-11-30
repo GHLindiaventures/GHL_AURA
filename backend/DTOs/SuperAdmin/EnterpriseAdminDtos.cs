@@ -21,7 +21,7 @@ public class DatabaseRadarDto
     public int MaxPoolSize { get; set; } = 10;
     public double PoolUtilizationPercent { get; set; }
     public string DatabaseEngine { get; set; } = "PostgreSQL";
-    public string DatabaseName { get; set; } = "NexusSalesDb";
+    public string DatabaseName { get; set; } = "GHLAuraDb";
     public string Status { get; set; } = "Healthy";
     public int BlockedQueriesCount { get; set; }
     public int IdleInTransaction { get; set; }

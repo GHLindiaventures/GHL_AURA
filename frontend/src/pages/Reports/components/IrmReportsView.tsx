@@ -32,8 +32,6 @@ import {
   getIrmOtherRecords,
 } from '../../../services/ghlApiService';
 import { storageService } from '../../../services/storageService';
-import { apiUrl } from '../../../utils/apiUrl';
-import { getAuthHeaders } from '../../../utils/authHeaders';
 import {
   Lead,
   Deal,
@@ -45,6 +43,7 @@ import {
   IrmOtherRecord,
 } from '../../../types';
 import './IrmReportsView.css';
+import { apiClient } from '../../../services/apiClient';
 
 export const IrmReportsView: React.FC = () => {
   const { tenant, user } = useAuth();
@@ -145,9 +144,7 @@ export const IrmReportsView: React.FC = () => {
 
       // Fetch dynamic KYC records from backend
       try {
-        const kycRes = await fetch(apiUrl('/irm/kyc/all'), {
-          headers: getAuthHeaders(),
-        });
+        const kycRes = await apiClient.fetchRaw('/irm/kyc/all');
         if (kycRes.ok) {
           const kycJson = await kycRes.json();
           if (kycJson?.success && Array.isArray(kycJson.data)) {

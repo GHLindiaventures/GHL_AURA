@@ -278,6 +278,8 @@ export const FollowupsPage: React.FC = () => {
     ];
   }, [followups]);
   const [rescheduleItem, setRescheduleItem] = useState<Followup | null>(null);
+  const [isSavingReschedule, setIsSavingReschedule] = useState(false);
+  const [isMovingToKyc, setIsMovingToKyc] = useState(false);
 
   // Booking from a follow-up (Jamin): shows the plots the customer visited, or asks for the plot and location.
   const [bookingFollowup, setBookingFollowup] = useState<Followup | null>(null);
@@ -925,7 +927,8 @@ export const FollowupsPage: React.FC = () => {
   };
 
   const handleMoveToKyc = async () => {
-    if (!drawerFollowup) return;
+    if (!drawerFollowup || isMovingToKyc) return;
+    setIsMovingToKyc(true);
 
     const leads = storageService.getLeads(tenant?.id) || [];
     const customers = storageService.getCustomers(tenant?.id) || [];
@@ -989,6 +992,8 @@ export const FollowupsPage: React.FC = () => {
     } catch (err: any) {
       console.error('[FollowupsPage] transitionFollowupToKyc failed:', err);
       showToast(`Failed to move to KYC: ${err?.message || 'Error updating deal status'}`);
+    } finally {
+      setIsMovingToKyc(false);
     }
   };
 
@@ -1041,6 +1046,7 @@ export const FollowupsPage: React.FC = () => {
   };
 
   const handleSaveReschedule = async () => {
+    if (isSavingReschedule) return;
     if (rescheduleItem && newDate) {
       const parsedDate = new Date(newDate);
       if (isNaN(parsedDate.getTime())) {
@@ -1048,6 +1054,7 @@ export const FollowupsPage: React.FC = () => {
         return;
       }
 
+      setIsSavingReschedule(true);
       // Submit directly to backend — it runs the authoritative smart-slot walk and returns
       // SUGGESTED_TIME:<iso> in the errors array if there is a conflict.
       try {
@@ -1086,6 +1093,8 @@ export const FollowupsPage: React.FC = () => {
         } else {
           showToast(`Failed to reschedule follow-up: ${msg || 'Server error'}`);
         }
+      } finally {
+        setIsSavingReschedule(false);
       }
     }
   };
@@ -2241,11 +2250,11 @@ export const FollowupsPage: React.FC = () => {
         subtitle={`Adjust scheduled reminder date for ${rescheduleItem?.contactName}`}
         footer={
           <>
-            <button className="btn btn-secondary" onClick={() => setRescheduleItem(null)}>
+            <button className="btn btn-secondary" disabled={isSavingReschedule} onClick={() => setRescheduleItem(null)}>
               Cancel
             </button>
-            <button className="btn btn-primary" onClick={handleSaveReschedule}>
-              Save New Slot
+            <button className="btn btn-primary" disabled={isSavingReschedule} onClick={handleSaveReschedule}>
+              {isSavingReschedule ? 'Saving...' : 'Save New Slot'}
             </button>
           </>
         }
@@ -2312,10 +2321,11 @@ export const FollowupsPage: React.FC = () => {
                       fontWeight: 600,
                       padding: '8px 16px',
                     }}
+                    disabled={isMovingToKyc}
                     onClick={handleMoveToKyc}
                     title="Move customer to KYC module and mark follow-up completed"
                   >
-                    <ShieldCheck size={16} /> Ready for KYC
+                    <ShieldCheck size={16} /> {isMovingToKyc ? 'Moving...' : 'Ready for KYC'}
                   </button>
                 )}
 

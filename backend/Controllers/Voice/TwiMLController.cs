@@ -3,6 +3,7 @@ using backend.Configuration;
 using backend.Data;
 using backend.Models.Entities;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Twilio.Security;
@@ -18,20 +19,54 @@ namespace backend.Controllers.Voice;
 /// </summary>
 [ApiController]
 [Route("api/voice/twiml")]
+[EnableRateLimiting("public")]
+[Microsoft.AspNetCore.Authorization.AllowAnonymous]
 public class TwiMLController : ControllerBase
 {
     private readonly IOptions<TwilioSettings> _twilioOptions;
     private readonly ApplicationDbContext _context;
     private readonly ILogger<TwiMLController> _logger;
+    private readonly IConfiguration _configuration;
 
     public TwiMLController(
         IOptions<TwilioSettings> twilioOptions,
         ApplicationDbContext context,
-        ILogger<TwiMLController> logger)
+        ILogger<TwiMLController> logger,
+        IConfiguration configuration)
     {
         _twilioOptions = twilioOptions;
         _context = context;
         _logger = logger;
+        _configuration = configuration;
+    }
+
+    /// <summary>
+    /// Normalizes a dialled number to E.164 (+[country][number]). Returns null when it cannot be normalized.
+    /// A bare 10-digit number is treated as Indian (+91) only when +91 is an allowed prefix.
+    /// </summary>
+    private static string? NormalizeE164(string raw, IReadOnlyCollection<string> allowedPrefixes)
+    {
+        var trimmed = raw.Trim();
+        var hasPlus = trimmed.StartsWith('+');
+        var digits = new string(trimmed.Where(char.IsDigit).ToArray());
+        if (!hasPlus && digits.StartsWith("00")) { digits = digits[2..]; hasPlus = true; }
+        if (!hasPlus)
+        {
+            if (digits.Length == 11 && digits.StartsWith('0')) digits = digits[1..];
+            if (digits.Length == 10 && allowedPrefixes.Contains("+91")) digits = "91" + digits;
+            else if (digits.Length == 12 && digits.StartsWith("91")) { /* already has country code */ }
+            else return null;
+        }
+        if (digits.Length < 8 || digits.Length > 15) return null;
+        return "+" + digits;
+    }
+
+    private string[] AllowedDialPrefixes()
+    {
+        var configured = _configuration.GetSection("Twilio:AllowedDialPrefixes").Get<string[]>();
+        var prefixes = (configured ?? Array.Empty<string>())
+            .Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToArray();
+        return prefixes.Length > 0 ? prefixes : new[] { "+91" };
     }
 
     /// <summary>
@@ -83,14 +118,28 @@ public class TwiMLController : ControllerBase
             return Content(errorResp.ToString(), "application/xml");
         }
 
+        // Only dial numbers in allowed country prefixes (toll-fraud protection).
+        var allowedPrefixes = AllowedDialPrefixes();
+        var e164 = NormalizeE164(to, allowedPrefixes);
+        if (e164 == null || !allowedPrefixes.Any(p => e164.StartsWith(p, StringComparison.Ordinal)))
+        {
+            _logger.LogWarning("Outbound TwiML: destination rejected (not an allowed prefix). CallSid={CallSid}", form.CallSid);
+            var rejectResp = new VoiceResponse();
+            rejectResp.Say("This number cannot be dialled from this account.");
+            rejectResp.Hangup();
+            return Content(rejectResp.ToString(), "application/xml");
+        }
+
         var response = new VoiceResponse();
         var dial = new Dial(
             callerId: settings.CallerNumber,
+            action: new Uri($"{GetBaseUrl()}/api/voice/twiml/call-status"),
+            method: Twilio.Http.HttpMethod.Post,
             record: Dial.RecordEnum.RecordFromAnswer,
             recordingStatusCallback: new Uri($"{GetBaseUrl()}/api/voice/twiml/recording-status"),
             recordingStatusCallbackMethod: Twilio.Http.HttpMethod.Post);
 
-        dial.Append(new Number(to));
+        dial.Append(new Number(e164));
         response.Append(dial);
 
         return Content(response.ToString(), "application/xml");
@@ -121,9 +170,31 @@ public class TwiMLController : ControllerBase
             .Include(m => m.Tenant)
             .FirstOrDefaultAsync(m => m.PhoneNumber == form.To, ct);
 
-        // Find an available agent for this tenant.
-        // If DID mapping is found, target agents in that company; otherwise fall back to company 1.
-        var companyId = didMapping?.TenantId ?? 1;
+        // Find an available agent for this tenant. An unmapped DID is only routed when exactly one
+        // tenant has calling configured (DID mappings); otherwise the caller is told politely and the call ends.
+        int companyId;
+        if (didMapping?.TenantId != null)
+        {
+            companyId = didMapping.TenantId.Value;
+        }
+        else
+        {
+            var mappedTenants = await _context.TenantDidMappings.AsNoTracking()
+                .Where(m => m.TenantId != null && !m.PhoneNumber.StartsWith("+91 80 4700 800"))
+                .Select(m => m.TenantId!.Value).Distinct().Take(2).ToListAsync(ct);
+            if (mappedTenants.Count == 1)
+            {
+                companyId = mappedTenants[0];
+            }
+            else
+            {
+                _logger.LogWarning("Inbound TwiML: no tenant DID mapping for the called number; call rejected. CallSid={CallSid}", form.CallSid);
+                var unmapped = new VoiceResponse();
+                unmapped.Say("Thank you for calling. This number is not currently in service. Goodbye.");
+                unmapped.Hangup();
+                return Content(unmapped.ToString(), "application/xml");
+            }
+        }
         var agents = await _context.Users
             .AsNoTracking()
             .Include(u => u.Role)
@@ -174,26 +245,38 @@ public class TwiMLController : ControllerBase
             return StatusCode(403, "Forbidden");
         }
 
-        _logger.LogInformation(
-            "Call status: CallSid={CallSid} Status={Status} Duration={Duration}",
-            form.CallSid, form.CallStatus, form.CallDuration);
+        // This endpoint serves both as a status callback and as the <Dial action> URL. For the Dial
+        // action Twilio sends DialCallStatus / DialCallDuration for the dialled leg; prefer those.
+        var status = !string.IsNullOrWhiteSpace(form.DialCallStatus) ? form.DialCallStatus : form.CallStatus;
+        var durationRaw = !string.IsNullOrWhiteSpace(form.DialCallDuration) ? form.DialCallDuration : form.CallDuration;
 
-        if (string.IsNullOrWhiteSpace(form.CallSid)) return Ok();
+        _logger.LogInformation(
+            "Call status: CallSid={CallSid} ParentCallSid={ParentCallSid} Status={Status} Duration={Duration}",
+            form.CallSid, form.ParentCallSid, status, durationRaw);
+
+        var emptyTwiml = Content(new VoiceResponse().ToString(), "application/xml");
+        if (string.IsNullOrWhiteSpace(form.CallSid)) return emptyTwiml;
 
         var callRecord = await _context.CallRecords
             .FirstOrDefaultAsync(c => c.TwilioCallSid == form.CallSid, ct);
+        if (callRecord == null && !string.IsNullOrWhiteSpace(form.ParentCallSid))
+        {
+            callRecord = await _context.CallRecords
+                .FirstOrDefaultAsync(c => c.TwilioCallSid == form.ParentCallSid, ct);
+        }
 
-        if (callRecord == null) return Ok(); // Record not yet created (created on disposition)
+        // Record not yet created (it is created on disposition); nothing to update.
+        if (callRecord == null) return emptyTwiml;
 
         // Only update with provider-confirmed duration on completion
-        if (form.CallStatus is "completed" or "busy" or "no-answer" or "failed" or "canceled")
+        if (status is "completed" or "busy" or "no-answer" or "failed" or "canceled")
         {
-            if (int.TryParse(form.CallDuration, out var duration))
+            if (int.TryParse(durationRaw, out var duration))
             {
                 callRecord.Duration = duration;
             }
 
-            callRecord.Disposition = form.CallStatus switch
+            callRecord.Disposition = status switch
             {
                 "completed" => callRecord.Disposition, // Keep agent-set disposition
                 "busy" => "No Response",
@@ -206,7 +289,7 @@ public class TwiMLController : ControllerBase
             await _context.SaveChangesAsync(ct);
         }
 
-        return Ok();
+        return emptyTwiml;
     }
 
     /// <summary>
@@ -252,8 +335,8 @@ public class TwiMLController : ControllerBase
 
         if (string.IsNullOrWhiteSpace(settings.AuthToken))
         {
-            // Auth token not configured — skip validation only in Development
-            if (env?.IsProduction() == true)
+            // Auth token not configured: fail closed everywhere except Development.
+            if (env?.IsDevelopment() != true)
             {
                 _logger.LogError("Twilio Auth Token is not configured. Webhook signature validation failed.");
                 return false;
@@ -331,6 +414,10 @@ public class TwilioVoiceWebhookDto
 public class TwilioCallStatusDto
 {
     public string? CallSid { get; set; }
+    public string? ParentCallSid { get; set; }
+    public string? DialCallSid { get; set; }
+    public string? DialCallStatus { get; set; }
+    public string? DialCallDuration { get; set; }
     public string? CallStatus { get; set; }
     public string? CallDuration { get; set; }
     public string? From { get; set; }

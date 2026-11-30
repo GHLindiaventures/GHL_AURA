@@ -83,6 +83,8 @@ export interface User {
   organizationName?: string;
   status: 'Active' | 'Invited' | 'Disabled';
   lastLogin?: string;
+  /** Set by the backend for root / system accounts that cannot be deleted or disabled. */
+  isProtected?: boolean;
   avatar?: string;
   employeeCode?: string;
   designation?: string;

@@ -35,6 +35,7 @@ import {
   Plot,
 } from '../../types';
 import { StatusChip } from '../../components/common/StatusChip';
+import { ErrorAlertBanner } from '../../components/common/ErrorAlertBanner';
 import { FEATURES } from '../../constants/features';
 import { IrmDashboardView } from './components/IrmDashboardView';
 import { formatSmartScheduleDate } from '../../utils/dateUtils';
@@ -70,17 +71,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
   const [consultations, setConsultations] = useState<Consultation[]>([]);
   const [investors, setInvestors] = useState<Investor[]>([]);
   const [opportunities, setOpportunities] = useState<InvestmentOpportunity[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadData = async () => {
+    let hadError = false;
     try {
       const [l, d, c, f, con, inv, opp] = await Promise.all([
-        getLeads(tenant?.id).catch(err => { console.warn('[Dashboard] getLeads failed', err); return []; }),
-        getDeals(tenant?.id).catch(err => { console.warn('[Dashboard] getDeals failed', err); return []; }),
-        getCalls(tenant?.id).catch(err => { console.warn('[Dashboard] getCalls failed', err); return []; }),
-        getFollowups(tenant?.id).catch(err => { console.warn('[Dashboard] getFollowups failed', err); return []; }),
-        getConsultations(tenant?.id).catch(err => { console.warn('[Dashboard] getConsultations failed', err); return []; }),
-        getInvestors(tenant?.id).catch(err => { console.warn('[Dashboard] getInvestors failed', err); return []; }),
-        getOpportunities(tenant?.id).catch(err => { console.warn('[Dashboard] getOpportunities failed', err); return []; }),
+        getLeads(tenant?.id).catch(err => { console.warn('[Dashboard] getLeads failed', err); hadError = true; return []; }),
+        getDeals(tenant?.id).catch(err => { console.warn('[Dashboard] getDeals failed', err); hadError = true; return []; }),
+        getCalls(tenant?.id).catch(err => { console.warn('[Dashboard] getCalls failed', err); hadError = true; return []; }),
+        getFollowups(tenant?.id).catch(err => { console.warn('[Dashboard] getFollowups failed', err); hadError = true; return []; }),
+        getConsultations(tenant?.id).catch(err => { console.warn('[Dashboard] getConsultations failed', err); hadError = true; return []; }),
+        getInvestors(tenant?.id).catch(err => { console.warn('[Dashboard] getInvestors failed', err); hadError = true; return []; }),
+        getOpportunities(tenant?.id).catch(err => { console.warn('[Dashboard] getOpportunities failed', err); hadError = true; return []; }),
       ]);
       setLeads(l);
       setDeals(d);
@@ -89,8 +92,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
       setConsultations(con);
       setInvestors(inv);
       setOpportunities(opp);
-    } catch (err) {
+      setLoadError(hadError ? 'Some dashboard metrics could not be refreshed from the server.' : null);
+    } catch (err: any) {
       console.error('[Dashboard] Failed to load dashboard data', err);
+      setLoadError(err?.message || 'Unable to refresh dashboard data from server.');
     }
     // Jamin: the plot cards must reflect the real inventory (holds included), not a stale browser copy.
     if (isJaminTenant(tenant, user)) {
@@ -109,19 +114,31 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
     setPlots(getStoredPlots());
   };
 
-  // Sync with storage updates, polling interval, and focus events
+  // Sync with storage updates, polling interval, and focus/visibility events
   useEffect(() => {
     loadData();
     const handleUpdate = () => {
+      if (document.hidden) return;
       loadData();
+    };
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        loadData();
+      }
     };
     window.addEventListener('nexus_storage_updated', handleUpdate);
     window.addEventListener('focus', handleUpdate);
-    const interval = setInterval(loadData, 10000); // 10s auto-refresh for live dashboard updates
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        loadData();
+      }
+    }, 30000); // 30s auto-refresh when tab is visible
 
     return () => {
       window.removeEventListener('nexus_storage_updated', handleUpdate);
       window.removeEventListener('focus', handleUpdate);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       clearInterval(interval);
     };
   }, [tenant?.id, user?.id]);
@@ -329,6 +346,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
 
   return (
     <div className="dashboard-page-container">
+      <ErrorAlertBanner message={loadError} onRetry={loadData} />
       {/* Header Banner */}
       <div className="card dashboard-banner">
         <div>

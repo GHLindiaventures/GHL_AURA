@@ -4,6 +4,8 @@ using backend.Services.Interfaces;
 using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 
 namespace backend.Controllers;
 
@@ -39,6 +41,7 @@ public class AuthController : ControllerBase
     /// <returns>JWT token, user profile, and tenant configuration</returns>
     [HttpPost("login")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(ApiResponse<LoginResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<LoginResponseDto>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<LoginResponseDto>), StatusCodes.Status401Unauthorized)]
@@ -82,7 +85,12 @@ public class AuthController : ControllerBase
                     if (maint != null && maint.Enabled)
                     {
                         var bypassHeader = Request.Headers["X-Maintenance-Bypass"].ToString();
-                        if (string.IsNullOrWhiteSpace(bypassHeader) || bypassHeader != maint.BypassSecret)
+                        var bypassOk = backend.DTOs.SuperAdmin.MaintenanceModeDto.IsUsableBypassSecret(maint.BypassSecret)
+                            && !string.IsNullOrWhiteSpace(bypassHeader)
+                            && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                                System.Text.Encoding.UTF8.GetBytes(bypassHeader),
+                                System.Text.Encoding.UTF8.GetBytes(maint.BypassSecret));
+                        if (!bypassOk)
                         {
                             var msg = string.IsNullOrWhiteSpace(maint.Message)
                                 ? "Platform is currently under scheduled maintenance. Please check back shortly."
@@ -100,6 +108,7 @@ public class AuthController : ControllerBase
 
     [HttpPost("forgot-password")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> ForgotPassword(ForgotPasswordDto request, CancellationToken cancellationToken)
     {
         var validation = await _forgotValidator.ValidateAsync(request, cancellationToken);
@@ -109,6 +118,7 @@ public class AuthController : ControllerBase
 
     [HttpPost("reset-password")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> ResetPassword(ResetPasswordDto request, CancellationToken cancellationToken)
     {
         var validation = await _resetValidator.ValidateAsync(request, cancellationToken);
@@ -119,6 +129,7 @@ public class AuthController : ControllerBase
 
     [HttpPost("two-factor/verify")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(ApiResponse<LoginResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<LoginResponseDto>), StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> VerifyTwoFactor([FromBody] backend.DTOs.SuperAdmin.TwoFactorLoginVerifyRequestDto request, CancellationToken cancellationToken)
@@ -141,6 +152,29 @@ public class AuthController : ControllerBase
     {
         var result = await _authService.ChangePasswordAsync(request, cancellationToken);
         return result.Success ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Revokes the session bound to the caller's current access token (JWT jti) so the token
+    /// can no longer be used, even before it expires.
+    /// </summary>
+    [HttpPost("logout")]
+    [Authorize]
+    public async Task<IActionResult> Logout(CancellationToken cancellationToken)
+    {
+        var jti = User.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Jti)?.Value;
+        if (!string.IsNullOrEmpty(jti))
+        {
+            var session = await _dbContext.UserSessions.FirstOrDefaultAsync(s => s.TokenId == jti, cancellationToken);
+            if (session != null && session.RevokedAt == null)
+            {
+                session.IsActive = false;
+                session.RevokedAt = DateTime.UtcNow;
+                session.RevokedReason = "User logout";
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+        }
+        return Ok(ApiResponse<bool>.SuccessResult(true, "Logged out"));
     }
 
     [HttpGet("me")]

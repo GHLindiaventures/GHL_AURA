@@ -23,7 +23,7 @@ public class PlatformTicketDto
     public string? TenantName { get; set; }
     public string? TenantSlug { get; set; }
     public string ReportedByName { get; set; } = "Super Admin Telemetry";
-    public string ReportedByEmail { get; set; } = "system@nexusplatform.io";
+    public string ReportedByEmail { get; set; } = "system@ghlaura.io";
     public string? AssignedToName { get; set; } = "Super Admin Team";
     public string? AssignedToEmail { get; set; }
     public string? ResolutionNotes { get; set; }

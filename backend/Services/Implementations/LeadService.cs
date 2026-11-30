@@ -920,6 +920,23 @@ public class LeadService : ILeadService
         var previousAssignedAgentId = lead.AssignedAgentId;
         User? targetUser = null;
 
+        // Validate a reassignment before touching the lead: the target must be an active user of the
+        // lead's company, and only admins/managers may hand a lead to someone other than themselves.
+        if (dto.AssignedAgentId.HasValue && lead.AssignedAgentId != dto.AssignedAgentId.Value)
+        {
+            var callerRole = (_currentUser.Role ?? string.Empty).ToLowerInvariant();
+            var canReassignToOthers = callerRole is "company_admin" or "super_admin" or "admin" or "sales_manager";
+            if (!canReassignToOthers && dto.AssignedAgentId.Value != _currentUser.UserId)
+                return ApiResponse<LeadResponseDto>.FailureResult("Only an admin or manager can assign this lead to another user.");
+
+            var validTarget = await _context.Users.AnyAsync(u =>
+                u.Id == dto.AssignedAgentId.Value &&
+                u.CompanyId == lead.CompanyId &&
+                u.Status == UserStatus.Active, ct);
+            if (!validTarget)
+                return ApiResponse<LeadResponseDto>.FailureResult("The selected user does not exist, is inactive, or belongs to another company.");
+        }
+
         if (dto.Name != null) lead.Name = dto.Name.Trim();
 
         // Duplicate protection on update: normalize phone/email and check against customers and other leads in tenant
