@@ -267,7 +267,8 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
   const MOVED_LEAD_STATUSES = ['Interested', 'Converted', 'Follow-up Required', 'Callback', 'Not Interested', 'Junk'];
 
   const pendingFollowupContactIds = useMemo(() => {
-    const directLocalFus = storageService.getFollowups ? storageService.getFollowups() : [];
+    // Server follow-ups only: browser-cached ones can be stale and wrongly hide a lead that has no follow-up in the database.
+    const directLocalFus: any[] = [];
     const merged = [...(allFollowups || []), ...(directLocalFus || [])];
     return new Set(
       merged
@@ -278,7 +279,8 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
   }, [allFollowups]);
 
   const pendingFollowupPhones = useMemo(() => {
-    const directLocalFus = storageService.getFollowups ? storageService.getFollowups() : [];
+    // Server follow-ups only: browser-cached ones can be stale and wrongly hide a lead that has no follow-up in the database.
+    const directLocalFus: any[] = [];
     const merged = [...(allFollowups || []), ...(directLocalFus || [])];
     return new Set(
       merged
@@ -289,7 +291,8 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
   }, [allFollowups]);
 
   const pendingFollowupNames = useMemo(() => {
-    const directLocalFus = storageService.getFollowups ? storageService.getFollowups() : [];
+    // Server follow-ups only: browser-cached ones can be stale and wrongly hide a lead that has no follow-up in the database.
+    const directLocalFus: any[] = [];
     const merged = [...(allFollowups || []), ...(directLocalFus || [])];
     return new Set(
       merged
@@ -353,7 +356,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
       const uId = String(user?.id);
       const uName = (user?.name || '').trim().toLowerCase();
 
-      const directLocalFollowups = storageService.getFollowups ? storageService.getFollowups() : [];
+      const directLocalFollowups: any[] = []; // server follow-ups only (cached local ones can be stale)
       const combinedAllFus = [...(allFollowups || []), ...(directLocalFollowups || [])];
 
       const pendingFollowupContactIds = new Set<string>(
