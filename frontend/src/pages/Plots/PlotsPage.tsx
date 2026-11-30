@@ -60,7 +60,13 @@ export const PlotsPage: React.FC = () => {
   const { tenant, user } = useAuth();
   const [plots, setPlots] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
-  const [selectedProject, setSelectedProject] = useState<string>('');
+  // Coming from the Projects page (Plot Grid): open on that project.
+  const [selectedProject, setSelectedProject] = useState<string>(() => {
+    try { return sessionStorage.getItem('plots_open_project') || ''; } catch { return ''; }
+  });
+  useEffect(() => {
+    try { sessionStorage.removeItem('plots_open_project'); } catch { /* ignore */ }
+  }, []);
   const [selectedPlot, setSelectedPlot] = useState<any | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [isMasterLayoutModalOpen, setIsMasterLayoutModalOpen] = useState(false);
@@ -112,7 +118,9 @@ export const PlotsPage: React.FC = () => {
 
   // Active unconverted leads ONLY (leads who are already converted are customers and excluded here)
   const availableLeadsList = useMemo(() => {
-    return leadsList.filter(l => (l.status || '').toLowerCase() !== 'converted');
+    // Leads who can still be held for / booked: not converted, and not junk / not interested.
+    const closed = new Set(['converted', 'junk', 'not interested', 'wrong number']);
+    return leadsList.filter(l => !closed.has((l.status || '').trim().toLowerCase()));
   }, [leadsList]);
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [selectedLeadId, setSelectedLeadId] = useState('');
@@ -125,6 +133,7 @@ export const PlotsPage: React.FC = () => {
   const [holdPaymentRef, setHoldPaymentRef] = useState('');
   const [holdNotes, setHoldNotes] = useState('');
   const [holdError, setHoldError] = useState('');
+  const [emailDocsOnConfirm, setEmailDocsOnConfirm] = useState(true);
   const [isExtendOpen, setIsExtendOpen] = useState(false);
   const [isVerifyOpen, setIsVerifyOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -487,7 +496,8 @@ export const PlotsPage: React.FC = () => {
 
   const currentProjectObj = projects.find(p => String(p.id) === String(currentProjectId)) || projects[0];
   // The approved layout drawing (set by the layout sync) wins over the marketing image.
-  const projectLayoutUrl: string = (currentProjectObj?.layoutImageUrl || '').trim();
+  // New projects have no pre-loaded drawing: fall back to the blueprint uploaded with the project.
+  const projectLayoutUrl: string = (currentProjectObj?.layoutImageUrl || currentProjectObj?.imageUrl || '').trim();
   const hasMasterLayout = Boolean(projectLayoutUrl || (currentProjectObj?.imageUrl && currentProjectObj.imageUrl.trim() !== ''));
   const [layoutPlot, setLayoutPlot] = useState<LayoutPlot | null>(null);
   const [mapPlotLabel, setMapPlotLabel] = useState<string | null>(null); // plot being looked at (null = map closed)
@@ -504,7 +514,8 @@ export const PlotsPage: React.FC = () => {
     try {
       const [custs, lds] = await Promise.all([
         getCustomers(tenant?.id).catch(() => []),
-        getLeads(tenant?.id).catch(() => storageService.getLeads(tenant?.id) || []),
+        // status=all: the default list hides leads in "Follow-up Required", which is exactly where a lead sits before a hold.
+        jaminApiService.getLeads(true).catch(() => storageService.getLeads(tenant?.id) || []),
       ]);
       setCustomersList(custs || []);
       setLeadsList(lds || []);
@@ -596,10 +607,37 @@ export const PlotsPage: React.FC = () => {
         notes: holdNotes.trim() || undefined,
       });
       if (result.success) {
+        const heldPlotId = selectedPlot.id;
+        const holdLeadEmail = ((holdSourceType === 'lead' && selectedLeadId
+          ? leadsList.find((l: any) => String(l.id) === String(selectedLeadId))
+          : null) as any)?.email || '';
+        const sendDocs = emailDocsOnConfirm && !!holdLeadEmail;
+        const holdLeadId = holdSourceType === 'lead' && selectedLeadId ? selectedLeadId : null;
+        const holdName = holdCustomer.trim();
+        const holdPhoneNo = holdPhone.trim();
         setIsHoldModalOpen(false);
         setSelectedPlot(null);
         await loadData(selectedProject);
         toast.success(`Plot placed on hold until ${fmtDateTime(when.toISOString())}.`);
+        if (emailDocsOnConfirm && !holdLeadEmail) {
+          toast.error('The lead has no email address, so the documents were not emailed.');
+        }
+        if (sendDocs) {
+          // The documents themselves (not a link) go to the lead's email once the hold is confirmed.
+          try {
+            const sent = await documentPackService.sendDocumentsByEmail({
+              plotId: Number(heldPlotId),
+              leadId: holdLeadId ? Number(holdLeadId) : undefined,
+              recipientName: holdName,
+              recipientPhone: holdPhoneNo,
+              recipientEmail: holdLeadEmail,
+              includeCostSheet: true,
+            });
+            toast.success(`Emailed ${sent.attachedCount} document${sent.attachedCount === 1 ? '' : 's'} to ${sent.sentTo}.`);
+          } catch (err: any) {
+            toast.error(`Hold placed, but the documents were not emailed: ${err?.message || 'unknown error'}`);
+          }
+        }
       } else {
         setHoldError(result.message || 'Failed to place plot on hold.');
       }
@@ -1803,7 +1841,8 @@ export const PlotsPage: React.FC = () => {
               recipientEmail={
                 (leadsList.find((l: any) => String(l.id) === String(selectedLeadId)) as any)?.email || ''
               }
-              holdExpiry={holdExpiry}
+              emailOnConfirm={emailDocsOnConfirm}
+              onEmailOnConfirmChange={setEmailDocsOnConfirm}
             />
           )}
 

@@ -39,6 +39,8 @@ import { FEATURES } from '../../constants/features';
 import { IrmDashboardView } from './components/IrmDashboardView';
 import { formatSmartScheduleDate } from '../../utils/dateUtils';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
+import { isJaminTenant } from '../../utils/tenantRoles';
+import { jaminApiService } from '../../services/jaminApiService';
 import './DashboardPage.css';
 
 const getStoredPlots = (): Plot[] => {
@@ -64,6 +66,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
   const [calls, setCalls] = useState<CallRecord[]>([]);
   const [followups, setFollowups] = useState<Followup[]>([]);
   const [plots, setPlots] = useState<Plot[]>(() => getStoredPlots());
+  const [jaminBookings, setJaminBookings] = useState<any[]>([]);
   const [consultations, setConsultations] = useState<Consultation[]>([]);
   const [investors, setInvestors] = useState<Investor[]>([]);
   const [opportunities, setOpportunities] = useState<InvestmentOpportunity[]>([]);
@@ -88,6 +91,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
       setOpportunities(opp);
     } catch (err) {
       console.error('[Dashboard] Failed to load dashboard data', err);
+    }
+    // Jamin: the plot cards must reflect the real inventory (holds included), not a stale browser copy.
+    if (isJaminTenant(tenant, user)) {
+      try {
+        const [live, bookings] = await Promise.all([
+          jaminApiService.getPlots(),
+          jaminApiService.getBookings().catch(() => [] as any[]),
+        ]);
+        setPlots(live as unknown as Plot[]);
+        setJaminBookings(bookings || []);
+        return;
+      } catch (err) {
+        console.warn('[Dashboard] getPlots failed', err);
+      }
     }
     setPlots(getStoredPlots());
   };
@@ -279,6 +296,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
     if (val >= 100000) return `₹${(val / 100000).toFixed(1)} L`;
     return `₹${val.toLocaleString('en-IN')}`;
   };
+
+  // Jamin: money tied up in the plot pipeline = plots on hold + bookings still in progress.
+  const isJamin = isJaminTenant(tenant, user);
+  const holdPlots = (plots as any[]).filter(p => p.status === 'Hold');
+  const holdValue = holdPlots.reduce((sum, p) => sum + (Number(p.price ?? p.totalPrice) || 0), 0);
+  const activeBookings = jaminBookings.filter(b => !['Cancelled', 'Voided', 'Hold Expired', 'Registration Completed'].includes(b.status));
+  const bookingValue = activeBookings.reduce((sum, b) => sum + (Number(b.totalPlotPrice) || 0), 0);
+  const jaminPipelineValue = holdValue + bookingValue;
 
   // ── Task 3 & IRM — label helpers ─────────────────────────────────────────
   const label = {
@@ -520,10 +545,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
                   </div>
                 </div>
                 <div className="dashboard-kpi-value">
-                  {formatCurrency(totalPipelineValue)}
+                  {formatCurrency(isJamin ? jaminPipelineValue : totalPipelineValue)}
                 </div>
                 <div className="dashboard-kpi-deals-stat">
-                  {scopedDeals.length} active deals
+                  {isJamin
+                    ? `${holdPlots.length} on hold · ${activeBookings.length} booking${activeBookings.length === 1 ? '' : 's'} in progress`
+                    : `${scopedDeals.length} active deals`}
                 </div>
               </div>
             )}
@@ -537,13 +564,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
                     <MapPin size={18} />
                   </div>
                 </div>
-                <div className="dashboard-kpi-value">
-                  {plots.filter((p: Plot) => p.status === 'Available').length}{' '}
-                  <span className="dashboard-kpi-plots-total">/ {plots.length}</span>
-                </div>
-                <div className="dashboard-kpi-plots-stat">
-                  {plots.filter((p: Plot) => p.status === 'Hold').length} currently on Hold
-                </div>
+                {isJamin ? (
+                  <>
+                    {/* Jamin: only what is on hold - the number of plots and their value */}
+                    <div className="dashboard-kpi-value">{holdPlots.length}</div>
+                    <div className="dashboard-kpi-plots-stat">
+                      {holdPlots.length === 1 ? 'plot' : 'plots'} currently on Hold{holdValue > 0 ? ` · ${formatCurrency(holdValue)} held` : ''}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="dashboard-kpi-value">
+                      {plots.filter((p: Plot) => p.status === 'Available').length}{' '}
+                      <span className="dashboard-kpi-plots-total">/ {plots.length}</span>
+                    </div>
+                    <div className="dashboard-kpi-plots-stat">
+                      {plots.filter((p: Plot) => p.status === 'Hold').length} currently on Hold
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -753,7 +792,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
             </div>
 
             <div className="dashboard-followups-list">
-              {scopedFollowups.slice(0, 4).map(f => (
+              {pendingFollowups.slice(0, 4).map(f => (
                 <div key={f.id} className="dashboard-followup-item">
                   <div>
                     <div className="dashboard-followup-contact">
@@ -778,7 +817,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onOpen
                   )}
                 </div>
               ))}
-              {scopedFollowups.length === 0 && (
+              {pendingFollowups.length === 0 && (
                 <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>
                   No pending follow-ups scheduled
                 </div>

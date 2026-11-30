@@ -1033,7 +1033,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
       createdAt: new Date().toISOString().split('T')[0],
       notes: '',
       customFields: tenant?.slug === 'jamin'
-        ? { budgetRange: '₹35L - ₹65L', preferredLocation: 'Shastri Nagar (Erode)', readyToRegister: 'Immediate' }
+        ? { budgetRange: '', preferredLocation: 'Shastri Nagar (Erode)', readyToRegister: 'Immediate' }
         : { investmentCapacity: '', assetClass: '', preferredAssetClass: '', horizon: '3-5 Years' },
     });
     setFormErrorMessage(null);
@@ -2409,7 +2409,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                   <label className="form-label">Plot Budget Range</label>
                   <select
                     className="form-select"
-                    value={formData.customFields?.budgetRange || '₹45L - ₹65L'}
+                    value={formData.customFields?.budgetRange || ''}
                     onChange={e =>
                       setFormData({
                         ...formData,
@@ -2417,6 +2417,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                       })
                     }
                   >
+                    <option value="">Select a range</option>
                     <option value="₹25L - ₹45L">₹25L - ₹45L</option>
                     <option value="₹45L - ₹65L">₹45L - ₹65L</option>
                     <option value="₹65L - ₹90L">₹65L - ₹90L</option>

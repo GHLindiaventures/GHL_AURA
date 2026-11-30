@@ -212,6 +212,23 @@ export const documentPackService = {
     return res.data as PlotDocumentShare;
   },
 
+  /** The server emails the uploaded documents as real attachments (not a link) with the cost sheet in the mail. */
+  async sendDocumentsByEmail(input: {
+    plotId: number;
+    leadId?: number;
+    customerId?: number;
+    recipientName: string;
+    recipientPhone?: string;
+    recipientEmail: string;
+    documentIds?: number[];
+    includeCostSheet?: boolean;
+    message?: string;
+  }): Promise<{ attachedCount: number; attachedNames: string[]; skippedNames: string[]; sentTo: string }> {
+    const res = await apiClient.post<any>('/jamin/document-shares/send-email', { documentIds: [], includeCostSheet: true, ...input });
+    if (!res?.success) throw new Error(res?.message || 'Could not email the documents');
+    return res.data;
+  },
+
   async updateStatus(id: number, status: string, note?: string): Promise<PlotDocumentShare> {
     const res = await apiClient.put<any>(`/jamin/document-shares/${id}/status`, { status, note });
     if (!res?.success) throw new Error(res?.message || 'Could not update verification status');

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ZoomIn,
   ZoomOut,
@@ -42,13 +42,51 @@ export const BlueprintViewerModal: React.FC<BlueprintViewerModalProps> = ({
   const [blueprintZoom, setBlueprintZoom] = useState<number>(1);
   const [blueprintRotation, setBlueprintRotation] = useState<number>(0);
   const [isBlueprintFullScreen, setIsBlueprintFullScreen] = useState<boolean>(false);
+  // Mouse: wheel zooms, drag pans (the page does not scroll while the pointer is over the drawing).
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+  const dragStart = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const inlineViewport = useRef<HTMLDivElement | null>(null);
+  const fullViewport = useRef<HTMLDivElement | null>(null);
+  const MIN_ZOOM = 0.25;
+  const MAX_ZOOM = 6;
+
+  const resetView = () => { setBlueprintZoom(1); setBlueprintRotation(0); setPan({ x: 0, y: 0 }); };
 
   const handleClose = () => {
     setIsBlueprintFullScreen(false);
-    setBlueprintZoom(1);
-    setBlueprintRotation(0);
+    resetView();
     onClose();
   };
+
+  // A native non-passive wheel listener is needed so preventDefault stops the page/modal from scrolling.
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      setBlueprintZoom(prev => {
+        const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, prev * factor));
+        return Math.round(next * 100) / 100;
+      });
+    };
+    const els = [inlineViewport.current, fullViewport.current].filter((el): el is HTMLDivElement => !!el);
+    els.forEach(el => el.addEventListener('wheel', onWheel, { passive: false }));
+    return () => els.forEach(el => el.removeEventListener('wheel', onWheel));
+  }, [isOpen, isBlueprintFullScreen, imageUrl]);
+
+  const startDrag = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    dragStart.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+    setDragging(true);
+    e.preventDefault();
+  };
+  const moveDrag = (e: React.MouseEvent) => {
+    const d = dragStart.current;
+    if (!d) return;
+    setPan({ x: d.px + (e.clientX - d.x), y: d.py + (e.clientY - d.y) });
+  };
+  const endDrag = () => { dragStart.current = null; setDragging(false); };
+  const viewportCursor = dragging ? 'grabbing' : 'grab';
 
   useEffect(() => {
     if (!isBlueprintFullScreen) return;
@@ -96,8 +134,8 @@ export const BlueprintViewerModal: React.FC<BlueprintViewerModalProps> = ({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => setBlueprintZoom(prev => Math.min(3.5, parseFloat((prev + 0.25).toFixed(2))))}
-                disabled={blueprintZoom >= 3.5}
+                onClick={() => setBlueprintZoom(prev => Math.min(MAX_ZOOM, parseFloat((prev + 0.25).toFixed(2))))}
+                disabled={blueprintZoom >= MAX_ZOOM}
                 title="Zoom In (+25%)"
                 style={{ padding: '4px 8px', display: 'inline-flex', alignItems: 'center', height: '32px' }}
               >
@@ -115,7 +153,7 @@ export const BlueprintViewerModal: React.FC<BlueprintViewerModalProps> = ({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => { setBlueprintZoom(1); setBlueprintRotation(0); }}
+                onClick={resetView}
                 title="Reset Zoom (100%) and Rotation (0°)"
                 style={{ padding: '4px 10px', display: 'inline-flex', alignItems: 'center', gap: '4px', height: '32px' }}
               >
@@ -135,11 +173,20 @@ export const BlueprintViewerModal: React.FC<BlueprintViewerModalProps> = ({
         }
       >
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <div style={{
+          <div
+            ref={inlineViewport}
+            onMouseDown={startDrag}
+            onMouseMove={moveDrag}
+            onMouseUp={endDrag}
+            onMouseLeave={endDrag}
+            title="Scroll to zoom, drag to move"
+            style={{
+            cursor: viewportCursor,
+            userSelect: 'none',
             width: '100%',
             maxHeight: '68vh',
             minHeight: '220px',
-            overflow: 'auto',
+            overflow: 'hidden',
             background: 'transparent',
             borderRadius: '8px',
             border: '1px solid var(--border-base, #e2e8f0)',
@@ -155,14 +202,15 @@ export const BlueprintViewerModal: React.FC<BlueprintViewerModalProps> = ({
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  transform: `scale(${blueprintZoom}) rotate(${blueprintRotation}deg)`,
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${blueprintZoom}) rotate(${blueprintRotation}deg)`,
                   transformOrigin: 'center center',
-                  transition: 'transform 0.2s ease',
+                  transition: dragging ? 'none' : 'transform 0.12s ease',
                 }}
               >
                 <img
                   src={imageUrl}
                   alt={`${projectName || 'Project'} Master Layout`}
+                  draggable={false}
                   style={{
                     maxWidth: '100%',
                     maxHeight: '64vh',
@@ -219,7 +267,7 @@ export const BlueprintViewerModal: React.FC<BlueprintViewerModalProps> = ({
                   <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#dc2626', display: 'inline-block' }} /> Sold ({soldCount})
                 </span>
               </div>
-              <span>Use Zoom controls above to inspect plot numbers</span>
+              <span>Scroll to zoom · drag to move · Reset to fit</span>
             </div>
           )}
         </div>
@@ -272,8 +320,8 @@ export const BlueprintViewerModal: React.FC<BlueprintViewerModalProps> = ({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => setBlueprintZoom(prev => Math.min(4.0, parseFloat((prev + 0.25).toFixed(2))))}
-                disabled={blueprintZoom >= 4.0}
+                onClick={() => setBlueprintZoom(prev => Math.min(MAX_ZOOM, parseFloat((prev + 0.25).toFixed(2))))}
+                disabled={blueprintZoom >= MAX_ZOOM}
                 title="Zoom In (+25%)"
                 style={{ padding: '6px 12px', background: 'rgba(255,255,255,0.1)', color: '#fff', border: '1px solid rgba(255,255,255,0.2)' }}
               >
@@ -291,7 +339,7 @@ export const BlueprintViewerModal: React.FC<BlueprintViewerModalProps> = ({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => { setBlueprintZoom(1); setBlueprintRotation(0); }}
+                onClick={resetView}
                 title="Reset (100% Zoom & 0°)"
                 style={{ padding: '6px 14px', background: 'rgba(255,255,255,0.1)', color: '#fff', border: '1px solid rgba(255,255,255,0.2)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
@@ -322,9 +370,17 @@ export const BlueprintViewerModal: React.FC<BlueprintViewerModalProps> = ({
 
           {/* Fullscreen Body */}
           <div
+            ref={fullViewport}
+            onMouseDown={startDrag}
+            onMouseMove={moveDrag}
+            onMouseUp={endDrag}
+            onMouseLeave={endDrag}
+            title="Scroll to zoom, drag to move"
             style={{
               flex: 1,
-              overflow: 'auto',
+              overflow: 'hidden',
+              cursor: viewportCursor,
+              userSelect: 'none',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -334,9 +390,9 @@ export const BlueprintViewerModal: React.FC<BlueprintViewerModalProps> = ({
             {imageUrl ? (
               <div
                 style={{
-                  transform: `scale(${blueprintZoom}) rotate(${blueprintRotation}deg)`,
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${blueprintZoom}) rotate(${blueprintRotation}deg)`,
                   transformOrigin: 'center center',
-                  transition: 'transform 0.2s ease',
+                  transition: dragging ? 'none' : 'transform 0.12s ease',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -345,6 +401,7 @@ export const BlueprintViewerModal: React.FC<BlueprintViewerModalProps> = ({
                 <img
                   src={imageUrl}
                   alt={`${projectName || 'Project'} Blueprint`}
+                  draggable={false}
                   style={{
                     maxWidth: '92vw',
                     maxHeight: '85vh',

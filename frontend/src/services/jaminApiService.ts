@@ -747,6 +747,26 @@ export const jaminApiService = {
     }
   },
 
+  /** Creates / updates many plots at once (the project's plot grid) from a pasted or uploaded list. Admin only. */
+  async bulkImportPlots(projectId: number | string, plots: unknown[], updateExisting = true): Promise<{ success: boolean; message?: string; data?: { created: number; updated: number; skipped: number; totalPlots: number; messages: string[] } }> {
+    try {
+      const res = await apiClient.post<any>(`/jamin/projects/${projectId}/plots/bulk`, { plots, updateExisting });
+      return { success: Boolean(res?.success), message: res?.message, data: res?.data };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Could not import the plot list.' };
+    }
+  },
+
+  /** Saves where each plot sits on the layout image (fractions of its width / height). Admin only. */
+  async saveLayoutPositions(projectId: number | string, positions: Array<{ plotId: number; layoutX: number; layoutY: number; layoutW?: number; layoutH?: number }>, clearUnlisted = true): Promise<{ success: boolean; message?: string }> {
+    try {
+      const res = await apiClient.put<any>(`/jamin/projects/${projectId}/layout-positions`, { positions, clearUnlisted });
+      return { success: Boolean(res?.success), message: res?.message };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Could not save the plot positions.' };
+    }
+  },
+
   async generateProjectPlots(id: number | string): Promise<{ success: boolean; message?: string }> {
     try {
       const res = await apiClient.post<any>(`/jamin/projects/${id}/generate-plots`, {});

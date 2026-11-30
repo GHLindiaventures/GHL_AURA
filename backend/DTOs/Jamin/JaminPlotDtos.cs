@@ -183,3 +183,64 @@ public class LeadPlotSelectionDto
     public DateTime? HoldExpiresAt { get; set; }
     public DateTime? SelectedAt { get; set; }
 }
+
+// ── Plot grid + layout setup ───────────────────────────────────────────────
+
+public class BulkPlotRowDto
+{
+    public string PlotNumber { get; set; } = string.Empty;
+    public int? AreaSqFt { get; set; }
+    public double? AreaSqM { get; set; }
+    public string? Dimensions { get; set; }
+    public string? Facing { get; set; }
+    public decimal? Price { get; set; }
+    public decimal? PricePerSqft { get; set; }
+    public string? Notes { get; set; }
+    /// <summary>Optional position on the layout image (fractions 0..1 of its width / height).</summary>
+    public double? LayoutX { get; set; }
+    public double? LayoutY { get; set; }
+    public double? LayoutW { get; set; }
+    public double? LayoutH { get; set; }
+}
+
+public class BulkPlotsRequestDto
+{
+    public List<BulkPlotRowDto> Plots { get; set; } = new();
+    /// <summary>Update plots that already exist (matched by plot number); false = leave them untouched.</summary>
+    public bool UpdateExisting { get; set; } = true;
+}
+
+public class BulkPlotsResultDto
+{
+    public int Created { get; set; }
+    public int Updated { get; set; }
+    public int Skipped { get; set; }
+    public int TotalPlots { get; set; }
+    public List<string> Messages { get; set; } = new();
+}
+
+public class LayoutPositionDto
+{
+    public int? PlotId { get; set; }
+    public string? PlotNumber { get; set; }
+    public double LayoutX { get; set; }
+    public double LayoutY { get; set; }
+    public double? LayoutW { get; set; }
+    public double? LayoutH { get; set; }
+}
+
+public class SaveLayoutPositionsDto
+{
+    public List<LayoutPositionDto> Positions { get; set; } = new();
+    /// <summary>Remove the position of every plot that is not in the list.</summary>
+    public bool ClearUnlisted { get; set; }
+}
+
+public class SaveLayoutPositionsResultDto
+{
+    public int Saved { get; set; }
+    public int Cleared { get; set; }
+    public int NotFound { get; set; }
+    public int Invalid { get; set; }
+    public List<string> Messages { get; set; } = new();
+}
