@@ -35,6 +35,13 @@ public class CurrentUserService : ICurrentUserService
         }
     }
 
+    public int RequireCompanyId(int superAdminFallback = 1)
+    {
+        if (CompanyId is int id && id > 0) return id;
+        if (string.Equals(Role, "super_admin", StringComparison.OrdinalIgnoreCase)) return superAdminFallback;
+        throw new backend.Middleware.ForbiddenAccessException("Your account is not linked to a company.");
+    }
+
     public string? Role => User?.FindFirst(ClaimTypes.Role)?.Value;
 
     public string? Email => User?.FindFirst(ClaimTypes.Email)?.Value;

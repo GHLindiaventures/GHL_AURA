@@ -51,7 +51,14 @@ builder.Services.AddApplicationServices(builder.Configuration);
 
 // 3. Add JWT Authentication & Authorization
 builder.Services.AddJwtAuthentication(builder.Configuration, builder.Environment);
-builder.Services.AddAuthorization();
+// Fallback policy: any endpoint without an explicit [Authorize]/[AllowAnonymous] requires an authenticated user,
+// so a new controller can never be accidentally public.
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
+});
 builder.Services.AddSignalR();
 builder.Services.AddHostedService<backend.Services.Implementations.JaminHoldExpiryBackgroundService>();
 
@@ -1497,6 +1504,8 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseAuthentication();
+// Forced password change / MFA enrolment are enforced server-side, not just flagged to the client.
+app.UseMiddleware<AccountGateMiddleware>();
 // After authentication so the "ai" policy can partition by user id; before endpoints execute.
 app.UseRateLimiter();
 app.UseAuthorization();

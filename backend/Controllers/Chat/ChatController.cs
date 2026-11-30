@@ -5,6 +5,7 @@ using backend.DTOs.Chat;
 using backend.Extensions;
 using backend.Hubs;
 using backend.Models.Entities;
+using backend.Models.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
@@ -135,6 +136,21 @@ public class ChatController : ControllerBase
         if (!allParticipantIds.Contains(currentUserId))
         {
             allParticipantIds.Add(currentUserId);
+        }
+
+        // Tenant isolation: every participant must be an active user of the caller's company. Without this, any
+        // user could enumerate (name/email/role) and message users of every other tenant by posting arbitrary ids.
+        var validParticipantCount = await _context.Users.AsNoTracking()
+            .CountAsync(u => allParticipantIds.Contains(u.Id) && u.CompanyId == companyId && u.Status == UserStatus.Active, ct);
+        if (validParticipantCount != allParticipantIds.Count)
+        {
+            return BadRequest(new { message = "One or more selected members are not active users of your company." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(req.Id) &&
+            (req.Id.Length > 100 || !System.Text.RegularExpressions.Regex.IsMatch(req.Id, "^[A-Za-z0-9_-]+$")))
+        {
+            return BadRequest(new { message = "Invalid conversation id." });
         }
 
         // Check if DM already exists
@@ -299,9 +315,14 @@ public class ChatController : ControllerBase
         {
             // Auto-heal deterministic or client-created DM: conv-dm-{compId}-{user1}-{user2}
             var parts = id.Split('-');
-            if (parts.Length >= 5 && parts[1] == "dm" && int.TryParse(parts[3], out var u1) && int.TryParse(parts[4], out var u2))
+            if (parts.Length >= 5 && parts[1] == "dm"
+                && int.TryParse(parts[2], out var dmCompanyId) && dmCompanyId == companyId
+                && int.TryParse(parts[3], out var u1) && int.TryParse(parts[4], out var u2))
             {
-                if (u1 == currentUserId || u2 == currentUserId)
+                // Both DM members must be active users of the caller's company (tenant isolation).
+                var bothInCompany = await _context.Users.AsNoTracking().CountAsync(u =>
+                    (u.Id == u1 || u.Id == u2) && u.CompanyId == companyId && u.Status == UserStatus.Active, ct) == (u1 == u2 ? 1 : 2);
+                if ((u1 == currentUserId || u2 == currentUserId) && u1 != u2 && bothInCompany)
                 {
                     conv = new ChatConversation
                     {
@@ -353,6 +374,11 @@ public class ChatController : ControllerBase
 
         if (req.Attachments != null && req.Attachments.Any())
         {
+            // Attachment URLs must point at files this API stored (never javascript:/data:/external URLs).
+            if (req.Attachments.Any(a => !IsOwnFileUrl(a.DataUrl)))
+            {
+                return BadRequest("Attachments must be uploaded through the chat upload endpoint first.");
+            }
             foreach (var att in req.Attachments)
             {
                 msg.Attachments.Add(new ChatAttachment
@@ -471,6 +497,8 @@ public class ChatController : ControllerBase
         var userId = User.GetUserId();
         var userName = User.FindFirstValue(ClaimTypes.Name) ?? "User";
 
+        if (!await IsParticipantAsync(id, userId, ct)) return Forbid();
+
         var participants = await _context.ChatParticipants
             .AsNoTracking()
             .Where(p => p.ConversationId == id && p.UserId != userId)
@@ -494,6 +522,8 @@ public class ChatController : ControllerBase
     {
         var userId = User.GetUserId();
         var userName = User.FindFirstValue(ClaimTypes.Name) ?? "User";
+
+        if (!await IsParticipantAsync(id, userId, ct)) return Forbid();
 
         var msg = await _context.ChatMessages
             .Include(m => m.Attachments)
@@ -695,6 +725,21 @@ public class ChatController : ControllerBase
             Permission = "view_download"
         });
     }
+
+    /// <summary>Caller is a participant of a conversation that belongs to the caller's company.</summary>
+    private Task<bool> IsParticipantAsync(string conversationId, int userId, CancellationToken ct)
+    {
+        var companyId = User.GetCompanyId();
+        return _context.ChatParticipants.AsNoTracking().AnyAsync(p =>
+            p.ConversationId == conversationId && p.UserId == userId && p.Conversation!.CompanyId == companyId, ct);
+    }
+
+    /// <summary>Only same-origin paths of files stored by this API are accepted as attachment URLs.</summary>
+    private static bool IsOwnFileUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url)
+        && (url.StartsWith("/uploads/chat/", StringComparison.Ordinal) || url.StartsWith("/api/files/", StringComparison.Ordinal))
+        && !url.Contains("..", StringComparison.Ordinal)
+        && !url.Contains("//", StringComparison.Ordinal) ;
 
     private static string DetermineCategory(string mimeType, string ext)
     {

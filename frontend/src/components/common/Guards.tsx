@@ -43,6 +43,29 @@ export const useHasFeature = (feature: string): boolean => {
   return enabledFeatures.includes(feature);
 };
 
+interface RouteStatusViewProps {
+  kind: 'not-found' | 'forbidden';
+  onBack: () => void;
+}
+
+/** Shown instead of silently falling back to the dashboard for unknown or role-blocked routes. */
+export const RouteStatusView: React.FC<RouteStatusViewProps> = ({ kind, onBack }) => (
+  <div className="access-denied-container" role="alert">
+    <div className="card text-center" style={{ maxWidth: 480, margin: '60px auto', padding: '32px' }}>
+      <ShieldAlert size={48} color={kind === 'forbidden' ? '#ef4444' : '#f59e0b'} style={{ margin: '0 auto 16px' }} />
+      <h3>{kind === 'forbidden' ? "You don't have access to this page" : 'Page not found'}</h3>
+      <p style={{ color: 'var(--text-secondary)', marginTop: 8 }}>
+        {kind === 'forbidden'
+          ? 'Your role does not include access to this area. Contact your administrator if you think this is a mistake.'
+          : 'The page you are looking for does not exist or has been moved.'}
+      </p>
+      <button type="button" className="btn btn-primary" style={{ marginTop: 20 }} onClick={onBack}>
+        Back to dashboard
+      </button>
+    </div>
+  </div>
+);
+
 interface ProtectedRouteProps {
   feature?: string;
   permission?: string;

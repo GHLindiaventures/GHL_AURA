@@ -131,8 +131,8 @@ public class JaminBookingsController : JaminTenantControllerBase
             Lead? matchedLead = null;
             if (dto.LeadId.HasValue && dto.LeadId.Value > 0)
             {
-                matchedLead = await _db.Leads.FirstOrDefaultAsync(l => l.Id == dto.LeadId.Value && l.CompanyId == companyId, ct)
-                           ?? await _db.Leads.FirstOrDefaultAsync(l => l.Id == dto.LeadId.Value, ct);
+                // Tenant isolation: never fall back to a lead of another company.
+                matchedLead = await _db.Leads.FirstOrDefaultAsync(l => l.Id == dto.LeadId.Value && l.CompanyId == companyId, ct);
             }
 
             var agentId = dto.AssignedAgentId ?? matchedLead?.AssignedAgentId ?? User.GetUserId();
@@ -371,7 +371,7 @@ public class JaminBookingsController : JaminTenantControllerBase
             Lead? matchedLead = null;
             if (booking.LeadId.HasValue && booking.LeadId.Value > 0)
             {
-                matchedLead = await _db.Leads.FirstOrDefaultAsync(l => l.Id == booking.LeadId.Value, ct);
+                matchedLead = await _db.Leads.FirstOrDefaultAsync(l => l.Id == booking.LeadId.Value && l.CompanyId == companyId, ct);
             }
 
             if (customer == null)

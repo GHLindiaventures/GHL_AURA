@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 namespace backend.Services.Implementations;
 
 public record TwilioSendResult(bool Success, string? Sid, string Status, string FromNumber, string? ErrorCode, string? ErrorMessage);
+public record TwilioStatusResult(bool Success, string Status, string? ErrorCode, string? ErrorMessage);
 
 public interface ITwilioMessagingService
 {
@@ -17,6 +18,7 @@ public interface ITwilioMessagingService
     /// <summary>E.164 number, or null if the input is not a plausible phone number. Ten-digit numbers are treated as Indian (+91).</summary>
     string? NormalizeNumber(string? raw);
     Task<TwilioSendResult> SendAsync(string channel, string toE164, string body, CancellationToken ct = default);
+    Task<TwilioStatusResult> FetchMessageStatusAsync(string messageSid, CancellationToken ct = default);
 }
 
 /// <summary>Sends SMS and WhatsApp messages through the Twilio REST API (no SDK state, easy to test).</summary>
@@ -75,6 +77,10 @@ public class TwilioMessagingService : ITwilioMessagingService
             ["From"] = isWhatsApp ? "whatsapp:" + fromNumber : fromNumber,
             ["Body"] = body,
         };
+        if (!string.IsNullOrWhiteSpace(S.PublicBaseUrl) && Uri.TryCreate(S.PublicBaseUrl.Trim(), UriKind.Absolute, out var baseUri) && baseUri.Scheme == Uri.UriSchemeHttps)
+        {
+            form["StatusCallback"] = $"{baseUri.GetLeftPart(UriPartial.Authority)}/api/messages/status-callback";
+        }
 
         var client = _http.CreateClient("TwilioApi");
         using var req = new HttpRequestMessage(HttpMethod.Post, $"https://api.twilio.com/2010-04-01/Accounts/{Uri.EscapeDataString(S.AccountSid)}/Messages.json")
@@ -105,6 +111,39 @@ public class TwilioMessagingService : ITwilioMessagingService
         {
             _logger.LogWarning(ex, "Twilio {Channel} message could not be sent", channel);
             return new TwilioSendResult(false, null, "failed", fromNumber, "network", "Could not reach Twilio: " + ex.Message);
+        }
+    }
+
+    public async Task<TwilioStatusResult> FetchMessageStatusAsync(string messageSid, CancellationToken ct = default)
+    {
+        var creds = Credentials;
+        if (creds == null || string.IsNullOrWhiteSpace(S.AccountSid) || string.IsNullOrWhiteSpace(messageSid))
+            return new TwilioStatusResult(false, "unknown", "not_configured", "Twilio is not configured.");
+
+        var client = _http.CreateClient("TwilioApi");
+        using var req = new HttpRequestMessage(HttpMethod.Get,
+            $"https://api.twilio.com/2010-04-01/Accounts/{Uri.EscapeDataString(S.AccountSid)}/Messages/{Uri.EscapeDataString(messageSid.Trim())}.json");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Basic",
+            Convert.ToBase64String(Encoding.ASCII.GetBytes($"{creds.Value.user}:{creds.Value.secret}")));
+
+        try
+        {
+            using var res = await client.SendAsync(req, ct);
+            var text = await res.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(text) ? "{}" : text);
+            var root = doc.RootElement;
+            string? Str(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            string? Code() => root.TryGetProperty("error_code", out var e) && e.ValueKind == JsonValueKind.Number ? e.GetInt32().ToString() : null;
+
+            if (!res.IsSuccessStatusCode)
+                return new TwilioStatusResult(false, "unknown", Code(), Str("message") ?? "Could not fetch status.");
+
+            return new TwilioStatusResult(true, Str("status") ?? "unknown", Code(), Str("error_message"));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            _logger.LogWarning(ex, "Failed to fetch Twilio status for {MessageSid}", messageSid);
+            return new TwilioStatusResult(false, "unknown", "network", "Could not reach Twilio.");
         }
     }
 

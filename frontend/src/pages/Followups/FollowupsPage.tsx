@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import { Followup, CallRecord, Deal, Lead, Customer } from '../../types';
 import { storageService } from '../../services/storageService';
-import { isMockMode } from '../../config/environment';
 import { useAuth } from '../../context/AuthContext';
 import { useCall } from '../../context/CallContext';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
@@ -469,9 +468,7 @@ export const FollowupsPage: React.FC = () => {
         isIrm ? fetchIrmAllLeads(user?.id, undefined, user?.name, tenant?.id).catch(() => null) : Promise.resolve(null),
       ]);
 
-      const initialFollowups = isMockMode()
-        ? ((data && data.length > 0) ? [...data] : (storageService.getFollowups(tenant?.id) || []))
-        : (Array.isArray(data) ? [...data] : []);
+      const initialFollowups = Array.isArray(data) ? [...data] : [];
 
       let followupsList = [...initialFollowups];
 
@@ -577,12 +574,8 @@ export const FollowupsPage: React.FC = () => {
       }
     } catch (err: any) {
       console.error('Failed to load followups data', err);
-      if (isMockMode()) {
-        setFollowups(storageService.getFollowups(tenant?.id) || []);
-      } else {
-        setFollowups([]);
-        setLoadError(err?.message || 'Failed to load follow-up records from server.');
-      }
+      setFollowups([]);
+      setLoadError(err?.message || 'Failed to load follow-up records from server.');
     }
   };
 

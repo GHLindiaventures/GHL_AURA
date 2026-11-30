@@ -147,13 +147,6 @@ const JunkPage = lazyNamed(() => import('./pages/Junk/JunkPage'), 'JunkPage');
 const ChatPage = lazyNamed(() => import('./pages/Chat/ChatPage'), 'ChatPage');
 const ProfilePage = lazyNamed(() => import('./pages/Profile/ProfilePage'), 'ProfilePage');
 
-const PlaceholderPage = ({ title }: { title: string }) => (
-  <div style={{ padding: 24, textAlign: 'center' }}>
-    <h2>{title}</h2>
-    <p>This module is coming soon.</p>
-  </div>
-);
-
 // Tenant Specific: Jamin
 const ProjectsPage = lazyNamed(() => import('./pages/Properties/ProjectsPage'), 'ProjectsPage');
 const PlotsPage = lazyNamed(() => import('./pages/Plots/PlotsPage'), 'PlotsPage');
@@ -196,7 +189,7 @@ const PlatformLeadsPage = lazyNamed(() => import('./pages/Admin/Leads/PlatformLe
 const TenantSupportPage = lazyNamed(() => import('./pages/Support/TenantSupportPage'), 'TenantSupportPage');
 import { signalRService } from './services/signalRService';
 
-import { ProtectedRoute } from './components/common/Guards';
+import { ProtectedRoute, RouteStatusView } from './components/common/Guards';
 import { Modal } from './components/common/Modal';
 import { ImpersonationBanner } from './components/common/ImpersonationBanner';
 import { storageService } from './services/storageService';
@@ -721,6 +714,8 @@ export const App: React.FC = () => {
   };
 
 
+  const goDashboard = () => navigate(isSuperAdmin ? 'admin-dashboard' : 'dashboard');
+
   // If unauthenticated
   if (!isAuthenticated) {
     return <AuthLayout />;
@@ -759,7 +754,7 @@ export const App: React.FC = () => {
           ) : currentRoute === 'admin-security' ? (
             <PlatformSecurityPage />
           ) : (
-            <PlatformDashboardPage onNavigate={navigate} />
+            <RouteStatusView kind="not-found" onBack={goDashboard} />
           )}
           </React.Suspense>
         </AdminLayout>
@@ -783,7 +778,7 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         ) : currentRoute === 'all-leads' ? (
           user?.role?.code !== 'irm' && !isGhlAdmin && !isSuperAdmin ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.LEADS_VIEW}>
               <AllLeadsPage onNavigate={navigate} />
@@ -798,7 +793,7 @@ export const App: React.FC = () => {
             {isLeadAdmin ? (
               <AssignedLeadsPage onNavigate={navigate} />
             ) : (
-              <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+              <RouteStatusView kind="forbidden" onBack={goDashboard} />
             )}
           </ProtectedRoute>
         ) : currentRoute === 'pending-leads' ? (
@@ -806,7 +801,7 @@ export const App: React.FC = () => {
             {isLeadAdmin ? (
               <PendingLeadsPage />
             ) : (
-              <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+              <RouteStatusView kind="forbidden" onBack={goDashboard} />
             )}
           </ProtectedRoute>
         ) : currentRoute === 'archived-leads' ? (
@@ -814,7 +809,7 @@ export const App: React.FC = () => {
             {isLeadAdmin ? (
               <ArchivedLeadsPage />
             ) : (
-              <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+              <RouteStatusView kind="forbidden" onBack={goDashboard} />
             )}
           </ProtectedRoute>
         ) : currentRoute === 'customers' ? (
@@ -823,7 +818,7 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         ) : currentRoute === 'converted-customers' ? (
           isJaminAdmin ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.CUSTOMERS_CONVERTED_VIEW}>
               <ConvertedCustomersPage onNavigate={navigate} />
@@ -847,7 +842,7 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         ) : currentRoute === 'call-center' ? (
           !canPlaceCalls(user) ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.CALLS_MAKE}>
               <CallCenterPage />
@@ -879,7 +874,7 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         ) : currentRoute === 'kyc' ? (
           user?.role?.code === 'sales_executive' ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.KYC_VERIFY}>
               <KYCPage />
@@ -887,7 +882,7 @@ export const App: React.FC = () => {
           )
         ) : currentRoute === 'investors' ? (
           user?.role?.code === 'sales_executive' ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.INVESTORS_VIEW}>
               <InvestorsPage />
@@ -899,7 +894,7 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         ) : currentRoute === 'opportunities' ? (
           user?.role?.code === 'sales_executive' ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.OPPORTUNITIES_VIEW}>
               <OpportunitiesPage />
@@ -907,7 +902,7 @@ export const App: React.FC = () => {
           )
         ) : currentRoute === 'not-interested' ? (
           user?.role?.code === 'irm' ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.LEADS_VIEW}>
               <NotInterestedPage />
@@ -915,7 +910,7 @@ export const App: React.FC = () => {
           )
         ) : currentRoute === 'junk' ? (
           user?.role?.code === 'irm' ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.LEADS_VIEW}>
               <JunkPage />
@@ -958,7 +953,7 @@ export const App: React.FC = () => {
             {isLeadAdmin ? (
               <WorkHandoverPage initialParams={navExtraState} onNavigate={navigate} />
             ) : (
-              <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+              <RouteStatusView kind="forbidden" onBack={goDashboard} />
             )}
           </ProtectedRoute>
         ) : currentRoute === 'company-documents' ? (
@@ -975,14 +970,14 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         ) : currentRoute === 'irm-other' || currentRoute === 'other' ? (
           user?.role?.code !== 'irm' && !isGhlAdmin && !isSuperAdmin ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.DOCUMENTS_VIEW}>
               <IrmOtherPage onNavigate={navigate} />
             </ProtectedRoute>
           )
         ) : (
-          <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+          <RouteStatusView kind="not-found" onBack={goDashboard} />
         )}
         </React.Suspense>
 

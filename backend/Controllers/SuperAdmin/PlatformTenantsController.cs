@@ -484,8 +484,21 @@ public class PlatformTenantsController : ControllerBase
                 $"No user accounts exist in organization '{tenant.Name}'. Please provision a Company Admin before logging in as this tenant."));
         }
 
-        var token = _jwtService.GenerateToken(targetUser);
         var actorEmail = _currentUser.Email ?? "Super Admin";
+
+        // Impersonation tokens are short-lived and backed by a revocable session row like every other token.
+        var (token, impersonationJti, _) = _jwtService.GenerateTokenWithDetails(targetUser, TimeSpan.FromMinutes(60));
+        _context.UserSessions.Add(new UserSession
+        {
+            UserId = targetUser.Id,
+            TokenId = impersonationJti,
+            IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            UserAgent = Request.Headers.UserAgent.ToString(),
+            Device = $"Impersonation by {actorEmail}",
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow,
+            LastActivityAt = DateTime.UtcNow
+        });
 
         // Immutable Audit Log entry
         _context.AuditLogs.Add(new AuditLog

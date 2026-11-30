@@ -19,7 +19,6 @@ import {
   AssignableAgent,
   loadAgentDirectory,
   isLeadAssigned,
-  persistLeadAssignment,
 } from '../../services/agentDirectory';
 import { DataTable, Column, RowAction } from '../../components/common/DataTable';
 import { FilterBar } from '../../components/common/FilterBar';
@@ -402,13 +401,13 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
     window.addEventListener('nexus_storage_updated', handleUpdate);
     // Polling every 15 seconds while visible
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible' && !apiClient.isMockMode()) {
+      if (document.visibilityState === 'visible') {
         loadData();
       }
     }, 15000);
     
     const handleFocus = () => {
-      if (!apiClient.isMockMode()) loadData();
+      loadData();
     };
     window.addEventListener('focus', handleFocus);
 
@@ -496,25 +495,21 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
 
     setIsSubmittingIrm(true);
     try {
-      if (apiClient.isMockMode()) {
-        storageService.saveLead(updatedLead);
-      } else {
-        await apiClient.put(`/sales-executive/leads/${leadToAssignIrm.id}`, {
-          name: leadToAssignIrm.name,
-          phone: leadToAssignIrm.phone,
-          companyId: parseInt(String(leadToAssignIrm.companyId), 10) || 1,
-          email: leadToAssignIrm.email,
-          location: leadToAssignIrm.location,
-          source: leadToAssignIrm.source,
-          priority: leadToAssignIrm.priority,
-          notes: updatedLead.notes,
-          investmentCapacity: leadToAssignIrm.customFields?.investmentCapacity || '',
-          assignedIrmId: chosenIrm ? parseInt(chosenIrm.id, 10) : 0,
-          assignedIrmName: chosenIrm ? chosenIrm.name : '',
-          assignedIrmAt: chosenIrm ? nowIso : '',
-        });
-        storageService.saveLead(updatedLead);
-      }
+      await apiClient.put(`/sales-executive/leads/${leadToAssignIrm.id}`, {
+        name: leadToAssignIrm.name,
+        phone: leadToAssignIrm.phone,
+        companyId: parseInt(String(leadToAssignIrm.companyId), 10) || 1,
+        email: leadToAssignIrm.email,
+        location: leadToAssignIrm.location,
+        source: leadToAssignIrm.source,
+        priority: leadToAssignIrm.priority,
+        notes: updatedLead.notes,
+        investmentCapacity: leadToAssignIrm.customFields?.investmentCapacity || '',
+        assignedIrmId: chosenIrm ? parseInt(chosenIrm.id, 10) : 0,
+        assignedIrmName: chosenIrm ? chosenIrm.name : '',
+        assignedIrmAt: chosenIrm ? nowIso : '',
+      });
+      storageService.saveLead(updatedLead);
       window.dispatchEvent(new Event('nexus_storage_updated'));
       setIsAssignIrmModalOpen(false);
       setLeadToAssignIrm(null);
@@ -552,31 +547,27 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
       }
     };
 
-    if (apiClient.isMockMode()) {
+    try {
+      const leadId = parseInt(leadToSave.id, 10);
+      await apiClient.put(`/sales-executive/leads/${leadId}`, {
+        name: leadToSave.name,
+        phone: leadToSave.phone,
+        companyId: parseInt(String(leadToSave.companyId), 10) || 1,
+        email: leadToSave.email,
+        location: leadToSave.location,
+        source: leadToSave.source,
+        priority: leadToSave.priority,
+        notes: leadToSave.notes,
+        investmentCapacity: leadToSave.customFields?.investmentCapacity || '',
+        assignedAgentId: leadToSave.assignedAgentId ? parseInt(leadToSave.assignedAgentId, 10) : undefined,
+        assignedIrmId: leadToSave.assignedIrmId ? parseInt(leadToSave.assignedIrmId, 10) : 0,
+        assignedIrmName: leadToSave.assignedIrmName || '',
+        assignedIrmAt: leadToSave.assignedIrmAt || '',
+      });
       storageService.saveLead(leadToSave);
-    } else {
-      try {
-        const leadId = parseInt(leadToSave.id, 10);
-        await apiClient.put(`/sales-executive/leads/${leadId}`, {
-          name: leadToSave.name,
-          phone: leadToSave.phone,
-          companyId: parseInt(String(leadToSave.companyId), 10) || 1,
-          email: leadToSave.email,
-          location: leadToSave.location,
-          source: leadToSave.source,
-          priority: leadToSave.priority,
-          notes: leadToSave.notes,
-          investmentCapacity: leadToSave.customFields?.investmentCapacity || '',
-          assignedAgentId: leadToSave.assignedAgentId ? parseInt(leadToSave.assignedAgentId, 10) : undefined,
-          assignedIrmId: leadToSave.assignedIrmId ? parseInt(leadToSave.assignedIrmId, 10) : 0,
-          assignedIrmName: leadToSave.assignedIrmName || '',
-          assignedIrmAt: leadToSave.assignedIrmAt || '',
-        });
-        storageService.saveLead(leadToSave);
-      } catch (err) {
-        console.error('Failed to update lead', err);
-        storageService.saveLead(leadToSave);
-      }
+    } catch (err) {
+      console.error('Failed to update lead', err);
+      storageService.saveLead(leadToSave);
     }
 
     // If the agent was changed in the edit panel, persist the reassignment
@@ -585,25 +576,16 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
     if (agentChanged) {
       const newAgent = agentOptions.find(a => a.id === String(leadToSave.assignedAgentId));
       if (newAgent) {
-        if (apiClient.isMockMode()) {
-          try {
-            await persistLeadAssignment(leadToSave, newAgent);
-          } catch (err: any) {
-            console.error('Reassign failed', err);
-            alert(`Failed to reassign lead: ${err.message || 'Unknown error'}`);
-          }
-        } else {
-          try {
-            const res = await apiClient.post<any>('/ghl/leads/reassign', {
-              leadIds: [parseInt(leadToSave.id, 10)],
-              agentId: newAgent.dbId
-            });
-            const skipped = res?.data?.skipped || [];
-            if (skipped.length > 0) alert(`Reassign skipped: ${skipped[0].reason}`);
-          } catch (err: any) {
-            console.error('Reassign failed', err);
-            alert(`Reassign failed: ${err.message || 'Unknown error'}`);
-          }
+        try {
+          const res = await apiClient.post<any>('/ghl/leads/reassign', {
+            leadIds: [parseInt(leadToSave.id, 10)],
+            agentId: newAgent.dbId
+          });
+          const skipped = res?.data?.skipped || [];
+          if (skipped.length > 0) alert(`Reassign skipped: ${skipped[0].reason}`);
+        } catch (err: any) {
+          console.error('Reassign failed', err);
+          alert(`Reassign failed: ${err.message || 'Unknown error'}`);
         }
       }
     }

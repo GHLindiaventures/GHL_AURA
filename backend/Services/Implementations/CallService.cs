@@ -44,7 +44,7 @@ public sealed class CallService(ApplicationDbContext context, ICurrentUserServic
             }
             else if (!context.Database.IsInMemory())
             {
-                var leadExists = await context.Set<Lead>().AnyAsync(l => l.Id == validLeadId.Value, cancellationToken);
+                var leadExists = await context.Set<Lead>().AnyAsync(l => l.Id == validLeadId.Value && l.CompanyId == currentUser.CompanyId.Value, cancellationToken);
                 if (!leadExists) validLeadId = null;
             }
         }
@@ -58,7 +58,7 @@ public sealed class CallService(ApplicationDbContext context, ICurrentUserServic
             }
             else if (!context.Database.IsInMemory())
             {
-                var customerExists = await context.Set<Customer>().AnyAsync(c => c.Id == validCustomerId.Value, cancellationToken);
+                var customerExists = await context.Set<Customer>().AnyAsync(c => c.Id == validCustomerId.Value && c.CompanyId == currentUser.CompanyId.Value, cancellationToken);
                 if (!customerExists) validCustomerId = null;
             }
         }
@@ -120,7 +120,7 @@ public sealed class CallService(ApplicationDbContext context, ICurrentUserServic
             }
             else if (!context.Database.IsInMemory())
             {
-                var leadExists = await context.Set<Lead>().AnyAsync(l => l.Id == validLeadId.Value, cancellationToken);
+                var leadExists = await context.Set<Lead>().AnyAsync(l => l.Id == validLeadId.Value && l.CompanyId == currentUser.CompanyId.Value, cancellationToken);
                 if (!leadExists) validLeadId = null;
             }
         }
@@ -134,7 +134,7 @@ public sealed class CallService(ApplicationDbContext context, ICurrentUserServic
             }
             else if (!context.Database.IsInMemory())
             {
-                var customerExists = await context.Set<Customer>().AnyAsync(c => c.Id == validCustomerId.Value, cancellationToken);
+                var customerExists = await context.Set<Customer>().AnyAsync(c => c.Id == validCustomerId.Value && c.CompanyId == currentUser.CompanyId.Value, cancellationToken);
                 if (!customerExists) validCustomerId = null;
             }
         }

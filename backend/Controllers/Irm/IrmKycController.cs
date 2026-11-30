@@ -16,6 +16,9 @@ namespace backend.Controllers.Irm;
 
 [ApiController]
 [Route("api/irm/kyc")]
+// Staff KYC endpoints hold unmasked PAN / Aadhaar / bank details: IRMs and company/platform admins only.
+// The customer-facing endpoints (public link, OTP, submit) are [AllowAnonymous] and unaffected.
+[Authorize(Roles = "irm,company_admin,super_admin,admin,ghl_admin")]
 public class IrmKycController : ControllerBase
 {
     private readonly IKycService _kycService;
@@ -63,7 +66,8 @@ public class IrmKycController : ControllerBase
         if (!isPlatformAdmin)
         {
             var userId = User.GetUserId();
-            if (result.Data?.IrmId != null && result.Data.IrmId != userId)
+            // Non-admins only see KYC records explicitly assigned to them (unassigned records are admin-only).
+            if (result.Data == null || result.Data.IrmId != userId)
             {
                 return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<KycDto>.ErrorResponse("Access denied: You can only view KYC records assigned to you."));
             }
@@ -90,7 +94,8 @@ public class IrmKycController : ControllerBase
         if (!isPlatformAdmin)
         {
             var userId = User.GetUserId();
-            if (result.Data?.IrmId != null && result.Data.IrmId != userId)
+            // Non-admins only see KYC records explicitly assigned to them (unassigned records are admin-only).
+            if (result.Data == null || result.Data.IrmId != userId)
             {
                 return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<KycDto>.ErrorResponse("Access denied: You can only view KYC records assigned to you."));
             }
@@ -117,7 +122,8 @@ public class IrmKycController : ControllerBase
         if (!isPlatformAdmin)
         {
             var userId = User.GetUserId();
-            if (result.Data?.IrmId != null && result.Data.IrmId != userId)
+            // Non-admins only see KYC records explicitly assigned to them (unassigned records are admin-only).
+            if (result.Data == null || result.Data.IrmId != userId)
             {
                 return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<KycDto>.ErrorResponse("Access denied: You can only view KYC records assigned to you."));
             }
@@ -144,7 +150,8 @@ public class IrmKycController : ControllerBase
         if (!isPlatformAdmin)
         {
             var userId = User.GetUserId();
-            if (result.Data?.IrmId != null && result.Data.IrmId != userId)
+            // Non-admins only see KYC records explicitly assigned to them (unassigned records are admin-only).
+            if (result.Data == null || result.Data.IrmId != userId)
             {
                 return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<KycDto>.ErrorResponse("Access denied: You can only view KYC records assigned to you."));
             }

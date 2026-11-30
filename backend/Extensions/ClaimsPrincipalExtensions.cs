@@ -12,10 +12,17 @@ public static class ClaimsPrincipalExtensions
         return int.TryParse(idClaim, out var id) ? id : 0;
     }
 
+    /// <summary>
+    /// The caller's tenant id. Fails closed: a non-super-admin token without a company claim is rejected with 403
+    /// instead of silently being scoped to a default tenant. Super admins (no company claim by design) get
+    /// <paramref name="fallbackCompanyId"/>, which preserves the platform-console behaviour.
+    /// </summary>
     public static int GetCompanyId(this ClaimsPrincipal principal, int fallbackCompanyId = 1)
     {
         var companyClaim = principal.FindFirst("company_id")?.Value;
-        return int.TryParse(companyClaim, out var id) ? id : fallbackCompanyId;
+        if (int.TryParse(companyClaim, out var id) && id > 0) return id;
+        if (principal.IsSuperAdmin()) return fallbackCompanyId;
+        throw new backend.Middleware.ForbiddenAccessException("Your account is not linked to a company.");
     }
 
     public static string GetUserRole(this ClaimsPrincipal principal)

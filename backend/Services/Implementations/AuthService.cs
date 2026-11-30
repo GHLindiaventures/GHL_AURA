@@ -47,6 +47,8 @@ public class AuthService : IAuthService
         "Nexus@123"
     };
 
+    private readonly ISecurityPolicyProvider _securityPolicy;
+
     public AuthService(
         IUserRepository userRepository,
         IJwtService jwtService,
@@ -57,8 +59,10 @@ public class AuthService : IAuthService
         IOptionsMonitor<SmtpSettings> smtpOptions,
         ITotpService totpService,
         IMfaService mfaService,
-        IMemoryCache cache)
+        IMemoryCache cache,
+        ISecurityPolicyProvider securityPolicy)
     {
+        _securityPolicy = securityPolicy;
         _cache = cache;
         _userRepository = userRepository;
         _jwtService = jwtService;
@@ -227,9 +231,10 @@ public class AuthService : IAuthService
             Token = token,
             User = MapToUserDto(user),
             Tenant = user.Company != null ? MapToTenantDto(user.Company) : null,
-            MustEnrollTwoFactor = user.RoleId == 1 && !user.IsTwoFactorEnabled,
+            MustEnrollTwoFactor = backend.Middleware.AccountGateMiddleware.MustEnrollMfa(user, await _securityPolicy.GetAsync(cancellationToken)),
             MustChangePassword = user.MustChangePassword
         };
+        responseDto.User.MustEnrollTwoFactor = responseDto.MustEnrollTwoFactor;
 
         _logger.LogInformation("Successful login for user: {Email}", user.Email);
         return ApiResponse<LoginResponseDto>.SuccessResult(responseDto, "Login successful");
@@ -474,7 +479,15 @@ public class AuthService : IAuthService
         var user = _currentUser.ValidatedUser
                    ?? await _context.Users.Include(x => x.Role).Include(x => x.Company).FirstOrDefaultAsync(x => x.Id == _currentUser.UserId, cancellationToken);
         if (user == null || user.Status != UserStatus.Active) return ApiResponse<LoginResponseDto>.FailureResult("Your account has been suspended or is inactive.");
-        return ApiResponse<LoginResponseDto>.SuccessResult(new LoginResponseDto { User = MapToUserDto(user), Tenant = user.Company == null ? null : MapToTenantDto(user.Company) }, "Current user loaded");
+        var meDto = MapToUserDto(user);
+        meDto.MustEnrollTwoFactor = backend.Middleware.AccountGateMiddleware.MustEnrollMfa(user, await _securityPolicy.GetAsync(cancellationToken));
+        return ApiResponse<LoginResponseDto>.SuccessResult(new LoginResponseDto
+        {
+            User = meDto,
+            Tenant = user.Company == null ? null : MapToTenantDto(user.Company),
+            MustEnrollTwoFactor = meDto.MustEnrollTwoFactor,
+            MustChangePassword = user.MustChangePassword
+        }, "Current user loaded");
     }
 
     private sealed class FailedLoginCounter

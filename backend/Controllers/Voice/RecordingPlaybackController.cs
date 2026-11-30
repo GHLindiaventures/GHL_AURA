@@ -67,18 +67,8 @@ public class RecordingPlaybackController : ControllerBase
         if (callRecord == null)
             return NotFound("Call record not found.");
 
-        // Authorization: super_admin may access any recording. Everyone else must be in the call's
-        // company AND either be the agent on the call or hold a supervisory role.
-        if (role != "super_admin")
-        {
-            if (!companyId.HasValue || callRecord.CompanyId != companyId.Value)
-                return StatusCode(403, "Access denied.");
-
-            var isSupervisor = role is "company_admin" or "admin" or "ghl_admin" or "sales_manager";
-            var isOwnCall = agentId.HasValue && callRecord.AgentId == agentId.Value;
-            if (!isSupervisor && !isOwnCall)
-                return StatusCode(403, "Access denied.");
-        }
+        if (!CanAccessCall(callRecord))
+            return StatusCode(403, "Access denied.");
 
         var recordingUrl = callRecord.RecordingUrl;
         if ((string.IsNullOrWhiteSpace(recordingUrl) || !recordingUrl.StartsWith("recording:")) && !string.IsNullOrWhiteSpace(callRecord.TwilioCallSid))
@@ -163,7 +153,8 @@ public class RecordingPlaybackController : ControllerBase
         var companyId = _currentUser.CompanyId;
         var call = await _context.CallRecords.FirstOrDefaultAsync(c => c.Id == callRecordId, ct);
         if (call == null) return NotFound("Call record not found.");
-        if (role != "super_admin" && companyId.HasValue && call.CompanyId != companyId.Value) return StatusCode(403, "Access denied.");
+        // Same rule as recordings: own call or a supervisory role in the call's company (fails closed without a company).
+        if (!CanAccessCall(call)) return StatusCode(403, "Access denied.");
 
         if (!string.IsNullOrWhiteSpace(call.Transcript))
             return Ok(new { status = "completed", text = call.Transcript, message = (string?)null });
@@ -238,5 +229,23 @@ public class RecordingPlaybackController : ControllerBase
             _logger.LogError(ex, "Transcript lookup failed for call {CallRecordId}", callRecordId);
             return Ok(new { status = "failed", text = (string?)null, message = "Could not fetch the transcript." });
         }
+    }
+
+    /// <summary>
+    /// Super admins may access any call. Everyone else must be in the call's company AND either be the agent on the
+    /// call or hold a supervisory role. A missing company claim always denies.
+    /// </summary>
+    private bool CanAccessCall(backend.Models.Entities.CallRecord call)
+    {
+        var role = (_currentUser.Role ?? "").ToLowerInvariant();
+        if (role == "super_admin") return true;
+
+        var companyId = _currentUser.CompanyId;
+        if (!companyId.HasValue || call.CompanyId != companyId.Value) return false;
+
+        var isSupervisor = role is "company_admin" or "admin" or "ghl_admin" or "sales_manager";
+        var agentId = _currentUser.UserId;
+        var isOwnCall = agentId.HasValue && call.AgentId == agentId.Value;
+        return isSupervisor || isOwnCall;
     }
 }

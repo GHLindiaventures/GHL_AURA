@@ -247,7 +247,7 @@ let pendingServerUpdates: Record<string, { seenIds: Set<string>; lastSeenTime: n
 let isSyncingWithServer = false;
 
 export const pushBadgeStateToServer = async () => {
-  if (typeof apiClient === 'undefined' || apiClient.isMockMode()) return;
+  if (typeof apiClient === 'undefined') return;
   const routesToPush = { ...pendingServerUpdates };
   pendingServerUpdates = {};
   const entries = Object.entries(routesToPush);
@@ -267,7 +267,7 @@ export const pushBadgeStateToServer = async () => {
 };
 
 export const queueBadgeStateSync = (route: string, seenIds: string[], lastSeenTime?: number) => {
-  if (typeof apiClient === 'undefined' || apiClient.isMockMode()) return;
+  if (typeof apiClient === 'undefined') return;
   if (!pendingServerUpdates[route]) {
     pendingServerUpdates[route] = { seenIds: new Set(), lastSeenTime: 0 };
   }
@@ -288,7 +288,7 @@ export const queueBadgeStateSync = (route: string, seenIds: string[], lastSeenTi
 };
 
 export const syncBadgeStateWithServer = async (tenantId: string, userId: string) => {
-  if (typeof apiClient === 'undefined' || apiClient.isMockMode() || !userId || userId === 'anonymous') return;
+  if (typeof apiClient === 'undefined' || !userId || userId === 'anonymous') return;
   if (isSyncingWithServer) return;
   isSyncingWithServer = true;
 
@@ -924,7 +924,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentRoute, onNavigate }) =>
       if (!tenantId || !user) return;
       updateSyncCounts();
 
-      if (apiClient.isMockMode()) return;
 
       try {
         // Follow-ups

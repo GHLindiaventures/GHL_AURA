@@ -65,7 +65,7 @@ public class VoiceTokenController : ControllerBase
         }
 
         var agentId = _currentUser.UserId ?? 1;
-        var companyId = _currentUser.CompanyId ?? 1;
+        var companyId = _currentUser.RequireCompanyId();
         var identity = $"agent_{agentId}_{companyId}";
 
         try

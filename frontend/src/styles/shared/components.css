@@ -438,3 +438,16 @@ h6 {
   color: var(--text-muted, #8b949e);
   font-style: normal;
 }
+/* ── Keyboard focus indication (accessibility) ────────────────────────────────
+   Many components set `outline: none`; keep a visible ring for keyboard users.
+   :focus-visible only matches keyboard / programmatic focus, so mouse clicks
+   are unaffected. Declared last with !important so it overrides those rules. */
+:focus-visible {
+  outline: 2px solid var(--primary-600, #dc2626) !important;
+  outline-offset: 2px !important;
+}
+
+tr[tabindex]:focus-visible,
+th[tabindex]:focus-visible {
+  outline-offset: -2px !important;
+}

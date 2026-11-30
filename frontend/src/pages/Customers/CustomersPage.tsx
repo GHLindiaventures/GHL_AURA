@@ -27,7 +27,6 @@ import { useAuth } from '../../context/AuthContext';
 import { isJaminTenant } from '../../utils/tenantRoles';
 import { storageService } from '../../services/storageService';
 import { adminUserService } from '../../services/adminUserService';
-import { isMockMode } from '../../config/environment';
 import {
   getCustomers,
   saveCustomer as apiSaveCustomer,
@@ -738,7 +737,7 @@ export const CustomersPage: React.FC = () => {
     try {
       allLeads = await getLeads(tenant?.id);
     } catch {
-      allLeads = isMockMode() ? (storageService.getLeads(tenant?.id) || []) : [];
+      allLeads = [];
     }
     for (const { customer, irmId, irmName } of pairs) {
       const lead = allLeads.find(l =>
@@ -759,9 +758,7 @@ export const CustomersPage: React.FC = () => {
           assignedIrmAt: new Date().toISOString(),
         },
       };
-      if (!isMockMode()) {
-        await apiSaveLead(handedOver);
-      }
+      await apiSaveLead(handedOver);
       storageService.saveLead(handedOver);
     }
     window.dispatchEvent(new Event('nexus_storage_updated'));
@@ -795,10 +792,8 @@ export const CustomersPage: React.FC = () => {
     });
 
     try {
-      if (!isMockMode()) {
-        for (const u of toUpdate) {
-          await apiSaveCustomer(u);
-        }
+      for (const u of toUpdate) {
+        await apiSaveCustomer(u);
       }
       toUpdate.forEach(u => storageService.saveCustomer?.(u));
       await handoverLeadsToIrm(toHandover);
@@ -839,10 +834,8 @@ export const CustomersPage: React.FC = () => {
     });
 
     try {
-      if (!isMockMode()) {
-        for (const u of toUpdate) {
-          await apiSaveCustomer(u);
-        }
+      for (const u of toUpdate) {
+        await apiSaveCustomer(u);
       }
       toUpdate.forEach(u => storageService.saveCustomer?.(u));
       await handoverLeadsToIrm(toHandover);

@@ -5,7 +5,6 @@ import { SYSTEM_ROLES } from '../constants/roles';
 import { FEATURES } from '../constants/features';
 import { apiClient } from '../services/apiClient';
 import { authService } from '../services/authService';
-import { isMockMode } from '../config/environment';
 import { clearKycLocalData, clearAllKycLocalStorage } from '../utils/kycStorage';
 import { getAuthToken } from '../utils/authHeaders';
 
@@ -97,7 +96,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(() => {
     // Check if token exists and is expired in dev/API mode
     const token = getAuthToken();
-    if (!isMockMode() && token && isJwtExpired(token)) {
+    if (token && isJwtExpired(token)) {
       sessionStorage.removeItem('nexus_auth_token');
       sessionStorage.removeItem('nexus_current_user');
       localStorage.removeItem('nexus_auth_token');
@@ -511,13 +510,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     // Initial session revalidation on mount (e.g. for offline sessions)
-    if (userRef.current && !isMockMode()) {
+    if (userRef.current) {
       revalidateSession();
     }
 
     // Background session watchdog heartbeat (SignalR provides instant real-time suspension/revocation push)
     const intervalId = setInterval(() => {
-      if (userRef.current && !isMockMode()) {
+      if (userRef.current) {
         revalidateSession();
       }
     }, 60000);

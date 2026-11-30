@@ -97,6 +97,7 @@ public static class ServiceExtensions
         services.AddScoped<IOpportunityRepository, OpportunityRepository>();
 
         // 4. Services
+        services.AddSingleton<ISecurityPolicyProvider, SecurityPolicyProvider>();
         services.AddScoped<IJwtService, JwtService>();
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUserService, CurrentUserService>();

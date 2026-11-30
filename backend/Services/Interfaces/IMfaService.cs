@@ -7,7 +7,7 @@ public interface IMfaService
 {
     Task<MfaStatusResponseDto> GetStatusAsync(int userId, CancellationToken ct = default);
 
-    Task<ApiResponse<MfaSetupDto>> SetupAsync(int userId, string email, string? ipAddress, string? userAgent, CancellationToken ct = default);
+    Task<ApiResponse<MfaSetupDto>> SetupAsync(int userId, string email, string? ipAddress, string? userAgent, string? currentPassword = null, string? currentCode = null, CancellationToken ct = default);
 
     Task<ApiResponse<MfaVerifySetupResponseDto>> VerifySetupAsync(int userId, string code, string? ipAddress, string? userAgent, CancellationToken ct = default);
 

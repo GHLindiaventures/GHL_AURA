@@ -77,7 +77,7 @@ public class GhlOpportunitiesController : ControllerBase
                 (o.Investor != null && o.Investor.Name.ToLower().Contains(s)));
         }
 
-        var companyId = _currentUser.CompanyId ?? 1;
+        var companyId = _currentUser.RequireCompanyId();
         var otherMatcher = await _otherService.GetOtherMatcherAsync(companyId, "opportunities", ct);
 
         var entities = await query

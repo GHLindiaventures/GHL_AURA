@@ -243,35 +243,26 @@ export const ProfilePage: React.FC = () => {
         storageService.cleanupDuplicateLeads(tenant?.id);
       } catch {}
 
-      if (!storageService.isMockMode()) {
-        try {
-          const [calls, leads, followups, consultations] = await Promise.all([
-            apiGetCalls(tenant?.id),
-            apiGetLeads(tenant?.id),
-            apiGetFollowups(tenant?.id),
-            apiGetConsultations(tenant?.id),
-          ]);
-          if (isMounted) {
-            setAllCalls(calls || []);
-            setAllLeads(leads || []);
-            setAllFollowups(followups || []);
-            setAllConsultations(consultations || []);
-          }
-        } catch (err) {
-          console.error('[ProfilePage] Failed to fetch live data:', err);
-          if (isMounted) {
-            setAllCalls([]);
-            setAllLeads([]);
-            setAllFollowups([]);
-            setAllConsultations([]);
-          }
-        }
-      } else {
+      try {
+        const [calls, leads, followups, consultations] = await Promise.all([
+          apiGetCalls(tenant?.id),
+          apiGetLeads(tenant?.id),
+          apiGetFollowups(tenant?.id),
+          apiGetConsultations(tenant?.id),
+        ]);
         if (isMounted) {
-          setAllCalls(storageService.getCalls(tenant?.id) || []);
-          setAllLeads(storageService.getLeads(tenant?.id) || []);
-          setAllFollowups(storageService.getFollowups(tenant?.id) || []);
-          setAllConsultations(storageService.getConsultations(tenant?.id) || []);
+          setAllCalls(calls || []);
+          setAllLeads(leads || []);
+          setAllFollowups(followups || []);
+          setAllConsultations(consultations || []);
+        }
+      } catch (err) {
+        console.error('[ProfilePage] Failed to fetch live data:', err);
+        if (isMounted) {
+          setAllCalls([]);
+          setAllLeads([]);
+          setAllFollowups([]);
+          setAllConsultations([]);
         }
       }
     };

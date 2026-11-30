@@ -571,8 +571,21 @@ public class PlatformUsersController : ControllerBase
         if (targetUser.Status == UserStatus.Disabled)
             return BadRequest(ApiResponse<ImpersonateTenantResponseDto>.FailureResult($"User '{targetUser.Name}' is disabled. Please activate the user account before impersonating."));
 
-        var token = _jwtService.GenerateToken(targetUser);
         var actorEmail = _currentUser.Email ?? "Super Admin";
+
+        // Impersonation tokens are short-lived and backed by a revocable session row like every other token.
+        var (token, impersonationJti, _) = _jwtService.GenerateTokenWithDetails(targetUser, TimeSpan.FromMinutes(60));
+        _context.UserSessions.Add(new UserSession
+        {
+            UserId = targetUser.Id,
+            TokenId = impersonationJti,
+            IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            UserAgent = Request.Headers.UserAgent.ToString(),
+            Device = $"Impersonation by {actorEmail}",
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow,
+            LastActivityAt = DateTime.UtcNow
+        });
 
         _context.AuditLogs.Add(new AuditLog
         {

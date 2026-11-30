@@ -9,7 +9,6 @@ import { useCall } from '../../context/CallContext';
 import { storageService } from '../../services/storageService';
 import { adminUserService } from '../../services/adminUserService';
 import { getCalls, getConsultations, getCallById } from '../../services/ghlApiService';
-import { isMockMode } from '../../config/environment';
 import { DataTable, Column, RowAction } from '../../components/common/DataTable';
 import { StatusChip } from '../../components/common/StatusChip';
 import { Drawer } from '../../components/common/Drawer';
@@ -72,18 +71,16 @@ export const CallHistoryPage: React.FC = () => {
       setCallAuthError(null);
       return;
     }
-    if (!isMockMode()) {
-      getCallById(transcriptCall.id)
-        .then(() => setCallAuthError(null))
-        .catch((err: any) => {
-          const msg = String(err?.message || '');
-          if (msg.toLowerCase().includes('denied') || msg.toLowerCase().includes('forbidden') || msg.includes('403')) {
-            setCallAuthError('Access denied: You are only authorized to view your own call records.');
-          } else {
-            setCallAuthError(null);
-          }
-        });
-    }
+    getCallById(transcriptCall.id)
+      .then(() => setCallAuthError(null))
+      .catch((err: any) => {
+        const msg = String(err?.message || '');
+        if (msg.toLowerCase().includes('denied') || msg.toLowerCase().includes('forbidden') || msg.includes('403')) {
+          setCallAuthError('Access denied: You are only authorized to view your own call records.');
+        } else {
+          setCallAuthError(null);
+        }
+      });
   }, [transcriptCall?.id]);
 
 

@@ -28,52 +28,43 @@ export interface AgentDirectory {
 
 const NON_AGENT_ROLE = /admin|manager|irm|relationship/i;
 
-/** Loads real sales-executive users from the backend (fallback: mock agents). */
+/** Loads real sales-executive users from the backend (no mock fallback). */
 export async function loadAgentDirectory(companyId?: string, currentUserId?: string): Promise<AgentDirectory> {
   const adminIds = new Set<string>();
   if (currentUserId) adminIds.add(String(currentUserId));
 
-  if (!apiClient.isMockMode()) {
-    try {
-      const res = await apiClient.get<any>('/ghl/agents');
-      if (res.success && res.data) {
-        const agents: AssignableAgent[] = res.data
-          // 1.1: Exclude on-leave and covered (disabled) agents from all assignment flows
-          .filter((u: any) => !u.disabled && !u.onLeave)
-          .map((u: any) => ({
-            id: String(u.userId || u.id),
-            name: u.name,
-            dbId: Number(u.userId || u.id),
-            roleCode: u.roleCode,
-            disabled: false,
-            onLeave: false,
-          }));
-        return { agents, adminIds, fromApi: true };
-      }
-    } catch (err) {
-      console.warn('[agentDirectory] Could not load agents from API:', err);
+  try {
+    const res = await apiClient.get<any>('/ghl/agents');
+    if (res.success && res.data) {
+      const agents: AssignableAgent[] = res.data
+        // 1.1: Exclude on-leave and covered (disabled) agents from all assignment flows
+        .filter((u: any) => !u.disabled && !u.onLeave)
+        .map((u: any) => ({
+          id: String(u.userId || u.id),
+          name: u.name,
+          dbId: Number(u.userId || u.id),
+          roleCode: u.roleCode,
+          disabled: false,
+          onLeave: false,
+        }));
+      return { agents, adminIds, fromApi: true };
     }
-
-    try {
-      const realAgents = storageService.getAgents(companyId).map((a: any) => ({
-        id: String(a.id),
-        name: a.name,
-        dbId: isNaN(Number(a.id)) ? undefined : Number(a.id),
-      }));
-      if (realAgents.length > 0) {
-        return { agents: realAgents, adminIds, fromApi: true };
-      }
-    } catch {}
-
-    return { agents: [], adminIds, fromApi: true };
+  } catch (err) {
+    console.warn('[agentDirectory] Could not load agents from API:', err);
   }
 
-  // Fallback (offline / mock mode)
-  const mock = storageService.getMockAgents().map((a: { id: number | string; name: string }) => ({
-    id: `mock-${a.id}`,
-    name: a.name,
-  }));
-  return { agents: mock, adminIds, fromApi: false };
+  try {
+    const realAgents = storageService.getAgents(companyId).map((a: any) => ({
+      id: String(a.id),
+      name: a.name,
+      dbId: isNaN(Number(a.id)) ? undefined : Number(a.id),
+    }));
+    if (realAgents.length > 0) {
+      return { agents: realAgents, adminIds, fromApi: true };
+    }
+  } catch {}
+
+  return { agents: [], adminIds, fromApi: true };
 }
 
 /**
@@ -86,21 +77,3 @@ export function isLeadAssigned(lead: Lead, adminIds: Set<string>): boolean {
   return !adminIds.has(agentId);
 }
 
-/** Saves the assignment to the backend (real agents only) and mirrors it locally. */
-export async function persistLeadAssignment(lead: Lead, agent: AssignableAgent): Promise<Lead> {
-  const leadId = String(lead.id);
-  if (agent.dbId && leadId.startsWith('db-')) {
-    await apiClient.put(`/sales-executive/leads/${leadId.replace('db-', '')}`, {
-      assignedAgentId: agent.dbId,
-    });
-  }
-  const updated: Lead = {
-    ...lead,
-    assignedAgentId: agent.id,
-    assignedAgentName: agent.name,
-    assignmentStatus: 'assigned',
-    assignedAt: new Date().toISOString(),
-  };
-  storageService.saveLead(updated); // also fires 'nexus_storage_updated' -> pages refresh
-  return updated;
-}

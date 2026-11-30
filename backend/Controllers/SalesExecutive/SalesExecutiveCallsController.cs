@@ -24,6 +24,7 @@ public class SalesExecutiveCallsController : ControllerBase
     private readonly ICurrentUserService _currentUser;
     private readonly ICallService _callService;
     private readonly IEmailService _emailService;
+    private readonly ITwilioMessagingService _twilioMessaging;
     private readonly IOptions<TwilioSettings> _twilioOptions;
     private readonly IOptions<SmtpSettings> _smtpOptions;
 
@@ -32,6 +33,7 @@ public class SalesExecutiveCallsController : ControllerBase
         ICurrentUserService currentUser,
         ICallService callService,
         IEmailService emailService,
+        ITwilioMessagingService twilioMessaging,
         IOptions<TwilioSettings> twilioOptions,
         IOptions<SmtpSettings> smtpOptions)
     {
@@ -40,6 +42,7 @@ public class SalesExecutiveCallsController : ControllerBase
         _currentUser = currentUser;
         _callService = callService;
         _emailService = emailService;
+        _twilioMessaging = twilioMessaging;
         _twilioOptions = twilioOptions;
     }
 
@@ -159,7 +162,7 @@ public class SalesExecutiveCallsController : ControllerBase
             return NotFound(ApiResponse<CallRecordResponseDto>.FailureResult("Call record not found."));
         }
 
-        if (role != "super_admin" && companyId.HasValue && call.CompanyId != companyId.Value)
+        if (role != "super_admin" && (!companyId.HasValue || call.CompanyId != companyId.Value))
         {
             return StatusCode(StatusCodes.Status403Forbidden,
                 ApiResponse<CallRecordResponseDto>.FailureResult("Access denied: You cannot access calls from another company."));
@@ -294,17 +297,23 @@ public class SalesExecutiveCallsController : ControllerBase
             {
                 Channel = "sms",
                 Name = "SMS",
-                Configured = false,
-                Provider = "None",
-                StatusMessage = "No SMS gateway provider (e.g., Twilio / AWS SNS) is configured on the backend server."
+                Configured = _twilioMessaging.SmsConfigured,
+                Provider = _twilioMessaging.SmsConfigured ? "Twilio" : "None",
+                StatusMessage = _twilioMessaging.SmsConfigured
+                    ? "Active and configured via Twilio SMS."
+                    : "No SMS gateway provider is configured on the backend server."
             },
             new MessagingChannelStatusDto
             {
                 Channel = "whatsapp",
                 Name = "WhatsApp",
-                Configured = false,
-                Provider = "None",
-                StatusMessage = "No WhatsApp Business API provider is configured on the backend server."
+                Configured = _twilioMessaging.WhatsAppConfigured,
+                Provider = _twilioMessaging.WhatsAppConfigured ? "Twilio" : "None",
+                StatusMessage = _twilioMessaging.WhatsAppConfigured
+                    ? (_twilioMessaging.WhatsAppIsSandbox
+                        ? "Active via Twilio WhatsApp Sandbox (recipients must join sandbox first)."
+                        : "Active and configured via Twilio WhatsApp.")
+                    : "No WhatsApp Business API provider is configured on the backend server."
             }
         };
 
@@ -1035,34 +1044,39 @@ public class SalesExecutiveCallsController : ControllerBase
                 }
             }
         }
-        else if (channel == "sms")
+        else if (channel == "sms" || channel == "whatsapp")
         {
             effectiveRecipient = recipientPhone;
-            if (string.IsNullOrWhiteSpace(recipientPhone))
+            var normalized = _twilioMessaging.NormalizeNumber(recipientPhone);
+            if (string.IsNullOrWhiteSpace(recipientPhone) || normalized == null)
             {
                 delivered = false;
-                deliveryResult = "SMS delivery unavailable: No phone number on file for this contact.";
+                deliveryResult = $"{channel.ToUpperInvariant()} delivery unavailable: No valid phone number on file for this contact.";
             }
             else
             {
-                // SMS gateway (Twilio, AWS SNS, Msg91) is not configured in backend settings
-                delivered = false;
-                deliveryResult = $"SMS delivery unavailable: No SMS gateway provider is configured on the backend server to deliver to {recipientPhone}.";
-            }
-        }
-        else if (channel == "whatsapp")
-        {
-            effectiveRecipient = recipientPhone;
-            if (string.IsNullOrWhiteSpace(recipientPhone))
-            {
-                delivered = false;
-                deliveryResult = "WhatsApp delivery unavailable: No phone number on file for this contact.";
-            }
-            else
-            {
-                // WhatsApp Business API provider is not configured in backend settings
-                delivered = false;
-                deliveryResult = $"WhatsApp delivery unavailable: No WhatsApp Business API provider is configured on the backend server to deliver to {recipientPhone}.";
+                var sent = await _twilioMessaging.SendAsync(channel, normalized, dto.Message, ct);
+                _context.MessageLogs.Add(new MessageLog
+                {
+                    CompanyId = companyId.Value,
+                    Channel = channel,
+                    ToNumber = normalized,
+                    FromNumber = sent.FromNumber ?? string.Empty,
+                    Body = dto.Message,
+                    Status = sent.Success ? sent.Status : "failed",
+                    TwilioSid = sent.Sid,
+                    ErrorCode = sent.ErrorCode,
+                    ErrorMessage = sent.ErrorMessage,
+                    LeadId = dto.LeadId,
+                    CustomerId = dto.CustomerId,
+                    SentById = _currentUser.UserId,
+                    SentByName = senderName,
+                    CreatedAt = DateTime.UtcNow
+                });
+                delivered = sent.Success;
+                deliveryResult = sent.Success
+                    ? $"{channel.ToUpperInvariant()} queued via Twilio (SID: {sent.Sid})."
+                    : $"{channel.ToUpperInvariant()} dispatch failed: {sent.ErrorMessage ?? "Twilio error"}";
             }
         }
         else

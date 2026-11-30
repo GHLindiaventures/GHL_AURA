@@ -14,4 +14,6 @@ public class UserDto
     public string? LastLogin { get; set; }
     public string? Avatar { get; set; }
     public bool MustChangePassword { get; set; }
+    /// <summary>True when the user must set up MFA before using the app (super admins, or platform-wide enforcement).</summary>
+    public bool MustEnrollTwoFactor { get; set; }
 }

@@ -4,7 +4,6 @@ import { Investor, CallRecord, Consultation, InvestmentOpportunity, Followup, De
 import Papa from 'papaparse';
 import { useAuth } from '../../context/AuthContext';
 import { useCall } from '../../context/CallContext';
-import { storageService } from '../../services/storageService';
 import { getInvestors, saveInvestor as apiSaveInvestor, deleteInvestor as apiDeleteInvestor, getDeals, getCalls, getConsultations, getOpportunities, getFollowups } from '../../services/ghlApiService';
 import { DataTable, Column, RowAction } from '../../components/common/DataTable';
 import { StatusChip } from '../../components/common/StatusChip';
@@ -121,22 +120,13 @@ export const InvestorsPage: React.FC = () => {
       setAllFollowups(val(resFollowups, []));
     } catch (err: any) {
       console.error('Failed to load investor data:', err);
-      if (storageService.isMockMode()) {
-        setInvestors(storageService.getInvestors(tenant?.id));
-        setDeals(storageService.getDeals(tenant?.id));
-        setAllCalls(storageService.getCalls(tenant?.id));
-        setAllConsultations(storageService.getConsultations(tenant?.id));
-        setAllOpportunities(storageService.getOpportunities(tenant?.id));
-        setAllFollowups(storageService.getFollowups(tenant?.id));
-      } else {
-        setInvestors([]);
-        setDeals([]);
-        setAllCalls([]);
-        setAllConsultations([]);
-        setAllOpportunities([]);
-        setAllFollowups([]);
-        setLoadError(err?.message || 'Failed to load investor records from server.');
-      }
+      setInvestors([]);
+      setDeals([]);
+      setAllCalls([]);
+      setAllConsultations([]);
+      setAllOpportunities([]);
+      setAllFollowups([]);
+      setLoadError(err?.message || 'Failed to load investor records from server.');
     }
   };
 

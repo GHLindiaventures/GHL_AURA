@@ -1308,7 +1308,7 @@ public class PlatformSystemController : ControllerBase
         var secretKey = _configuration["JwtSettings:SecretKey"] ?? string.Empty;
         var issuer = _configuration["JwtSettings:Issuer"] ?? "NexusSalesApi";
         var audience = _configuration["JwtSettings:Audience"] ?? "NexusSalesClient";
-        var expirationMin = _configuration.GetValue<int>("JwtSettings:ExpirationMinutes", 60);
+        var expirationMin = (await HttpContext.RequestServices.GetRequiredService<backend.Services.Interfaces.ISecurityPolicyProvider>().GetAsync(ct)).TokenExpirationMinutes;
         authSw.Stop();
 
         bool authOk = secretKey.Length >= 32;
@@ -1489,10 +1489,11 @@ public class PlatformSystemController : ControllerBase
                 PlatformName = "GHL AURA Enterprise",
                 SupportEmail = "support@ghlindiaventures.com",
                 DefaultTimezone = "Asia/Kolkata (IST)",
-                SessionTimeoutMinutes = 60,
+                // Show the values that are actually enforced (see SecurityPolicyProvider) when nothing was saved yet.
+                SessionTimeoutMinutes = 0,
                 MaxUploadSizeMb = 25,
                 EnforceMfa = false,
-                TokenExpirationMinutes = _configuration.GetValue<int>("JwtSettings:ExpirationMinutes", 60),
+                TokenExpirationMinutes = _configuration.GetValue<int>("JwtSettings:ExpirationMinutes", 480),
                 PasswordMinLength = 8,
                 RecordingRetentionDays = carrier?.RecordingRetentionDays ?? 90
             };
@@ -1546,16 +1547,17 @@ public class PlatformSystemController : ControllerBase
             current.SupportEmail = req.SupportEmail.Trim();
         if (!string.IsNullOrWhiteSpace(req.DefaultTimezone))
             current.DefaultTimezone = req.DefaultTimezone.Trim();
-        if (req.SessionTimeoutMinutes.HasValue && req.SessionTimeoutMinutes.Value > 0)
-            current.SessionTimeoutMinutes = req.SessionTimeoutMinutes.Value;
+        // 0 = no idle timeout; otherwise 5..1440 minutes (bounds also enforced by SecurityPolicyProvider).
+        if (req.SessionTimeoutMinutes.HasValue && req.SessionTimeoutMinutes.Value >= 0)
+            current.SessionTimeoutMinutes = req.SessionTimeoutMinutes.Value == 0 ? 0 : Math.Clamp(req.SessionTimeoutMinutes.Value, 5, 1440);
         if (req.MaxUploadSizeMb.HasValue && req.MaxUploadSizeMb.Value > 0)
-            current.MaxUploadSizeMb = req.MaxUploadSizeMb.Value;
+            current.MaxUploadSizeMb = Math.Clamp(req.MaxUploadSizeMb.Value, 1, 100);
         if (req.EnforceMfa.HasValue)
             current.EnforceMfa = req.EnforceMfa.Value;
         if (req.TokenExpirationMinutes.HasValue && req.TokenExpirationMinutes.Value > 0)
-            current.TokenExpirationMinutes = req.TokenExpirationMinutes.Value;
-        if (req.PasswordMinLength.HasValue && req.PasswordMinLength.Value >= 6)
-            current.PasswordMinLength = req.PasswordMinLength.Value;
+            current.TokenExpirationMinutes = Math.Clamp(req.TokenExpirationMinutes.Value, 15, 1440);
+        if (req.PasswordMinLength.HasValue && req.PasswordMinLength.Value > 0)
+            current.PasswordMinLength = Math.Clamp(req.PasswordMinLength.Value, 8, 128);
         if (req.RecordingRetentionDays.HasValue && req.RecordingRetentionDays.Value > 0)
         {
             current.RecordingRetentionDays = req.RecordingRetentionDays.Value;
@@ -1608,6 +1610,7 @@ public class PlatformSystemController : ControllerBase
         });
 
         await _context.SaveChangesAsync(ct);
+        HttpContext.RequestServices.GetRequiredService<backend.Services.Interfaces.ISecurityPolicyProvider>().Invalidate();
 
         // Overlay runtime settings
         current.SmtpHost = Smtp.Host;

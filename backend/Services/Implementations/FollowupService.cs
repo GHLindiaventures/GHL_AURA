@@ -70,14 +70,15 @@ public class FollowupService : IFollowupService
             return query;
         }
 
-        if (companyId.HasValue)
+        // Fail closed: a non-super-admin without a company claim never gets an unscoped query.
+        companyId = _currentUser.RequireCompanyId();
         {
             query = query.Where(f => f.CompanyId == companyId.Value);
         }
 
         if ((role == "sales_executive" || role == "irm") && agentId.HasValue)
         {
-            var cid = companyId ?? 1;
+            var cid = companyId!.Value;
             query = query.Where(f =>
                 f.AssignedAgentId == agentId.Value ||
                 (role == "irm" && (f.AssignedToRole == "irm" || f.AssignedAgentId == agentId.Value)) ||
@@ -131,14 +132,15 @@ public class FollowupService : IFollowupService
             return await query.FirstOrDefaultAsync(ct);
         }
 
-        if (companyId.HasValue)
+        // Fail closed: a non-super-admin without a company claim never gets an unscoped query.
+        companyId = _currentUser.RequireCompanyId();
         {
             query = query.Where(f => f.CompanyId == companyId.Value);
         }
 
         if ((role == "sales_executive" || role == "irm") && agentId.HasValue)
         {
-            var cid = companyId ?? 1;
+            var cid = companyId!.Value;
             query = query.Where(f =>
                 f.AssignedAgentId == agentId.Value ||
                 (role == "irm" && (f.AssignedToRole == "irm" || f.AssignedAgentId == agentId.Value)) ||
@@ -182,7 +184,7 @@ public class FollowupService : IFollowupService
             }
         }
 
-        var companyId = _currentUser.CompanyId ?? 1;
+        var companyId = _currentUser.RequireCompanyId();
         var otherMatcher = await _otherService.GetOtherMatcherAsync(companyId, "follow_up", ct);
 
         var entities = await query

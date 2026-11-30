@@ -294,7 +294,7 @@ public class LeadService : ILeadService
 
     public async Task<ApiResponse<PagedResult<LeadResponseDto>>> GetActiveLeadsAsync(LeadFilterDto filter, CancellationToken ct = default)
     {
-        var companyId = _currentUser.CompanyId ?? 1;
+        var companyId = _currentUser.RequireCompanyId();
         await ReconcileLeadsWithProgressedKycsAndDealsAsync(companyId, ct);
 
         var query = GetScopedLeadsQuery(filter);
@@ -1689,7 +1689,7 @@ public class LeadService : ILeadService
             var actor = await GetActorInfoAsync(_currentUser.UserId, ct);
             _context.AuditLogs.Add(new AuditLog
             {
-                CompanyId = _currentUser.CompanyId ?? 1,
+                CompanyId = _currentUser.RequireCompanyId(),
                 Timestamp = DateTime.UtcNow,
                 ActorName = actor.Name,
                 ActorEmail = actor.Email,

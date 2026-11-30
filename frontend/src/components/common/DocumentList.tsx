@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '../../services/apiClient';
-import { isMockMode } from '../../config/environment';
 import { FileText, FileImage, FileSpreadsheet, Trash2, File, Share2, Mail, MessageSquare, Download } from 'lucide-react';
 import { DocumentItem } from '../../types';
 import { EmptyState } from './EmptyState';
@@ -101,28 +100,24 @@ export const DocumentList: React.FC<DocumentListProps> = ({
   const [docs, setDocs] = useState<DocumentItem[]>([]);
 
   const loadDocs = async () => {
-    if (isMockMode()) {
-      setDocs(getStoredDocuments(entityType, entityId));
-    } else {
-      try {
-        const res = await apiClient.get<any>(`/documents?entityType=${entityType}&entityId=${entityId}`);
-        if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+    try {
+      const res = await apiClient.get<any>(`/documents?entityType=${entityType}&entityId=${entityId}`);
+      if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+        setDocs(res.data);
+        // Sync to local cache so all components have access
+        res.data.forEach((d: DocumentItem) => saveStoredDocument(d, true));
+      } else {
+        // Fallback to local storage if API returned empty
+        const cached = getStoredDocuments(entityType, entityId);
+        if (cached.length > 0) {
+          setDocs(cached);
+        } else if (res.success && res.data) {
           setDocs(res.data);
-          // Sync to local cache so all components have access
-          res.data.forEach((d: DocumentItem) => saveStoredDocument(d, true));
-        } else {
-          // Fallback to local storage if API returned empty
-          const cached = getStoredDocuments(entityType, entityId);
-          if (cached.length > 0) {
-            setDocs(cached);
-          } else if (res.success && res.data) {
-            setDocs(res.data);
-          }
         }
-      } catch (err) {
-        console.error('Failed to load documents from API, falling back to cache:', err);
-        setDocs(getStoredDocuments(entityType, entityId));
       }
+    } catch (err) {
+      console.error('Failed to load documents from API, falling back to cache:', err);
+      setDocs(getStoredDocuments(entityType, entityId));
     }
   };
 
@@ -134,14 +129,12 @@ export const DocumentList: React.FC<DocumentListProps> = ({
 
   const handleDelete = async (id: string) => {
     if (window.confirm('Are you sure you want to remove this document?')) {
-      if (!isMockMode()) {
-        try {
-          await apiClient.delete(`/documents/${id}`);
-        } catch (err) {
-          console.error('Failed to delete document from server', err);
-          alert('Failed to delete document from server.');
-          return;
-        }
+      try {
+        await apiClient.delete(`/documents/${id}`);
+      } catch (err) {
+        console.error('Failed to delete document from server', err);
+        alert('Failed to delete document from server.');
+        return;
       }
 
       // Do local cleanup only after API succeeds

@@ -98,44 +98,39 @@ export const PendingLeadsPage: React.FC = () => {
       }
 
       // 2. Fetch Leads
-      if (apiClient.isMockMode()) {
-        const allLeads = storageService.getLeads(tenant?.id) || [];
-        setLeads(allLeads);
-      } else {
-        try {
-          setLoadError(null);
-          const res = await apiClient.get<any>('/sales-executive/leads?page=1&pageSize=1000&status=all&assignment=all');
-          if (res.success && res.data && res.data.items) {
-            const apiLeads = res.data.items.map((item: any) => ({
-              ...item,
-              id: String(item.id),
-              assignedAgentId: item.assignedAgentId ? String(item.assignedAgentId) : undefined,
-              assignedAgentName: item.assignedAgentName || item.assignedAgent?.name || '',
-              assignedAgentRole: item.assignedAgentRole || item.assignedAgent?.role?.code || undefined,
-              assignedSalesExecutiveId: item.assignedSalesExecutiveId ? String(item.assignedSalesExecutiveId) : undefined,
-              assignedSalesExecutiveName: item.assignedSalesExecutiveName || undefined,
-              assignedSalesExecutiveAt: item.assignedSalesExecutiveAt || undefined,
-              transferredBySalesExecutiveName: item.transferredBySalesExecutiveName || item.customFields?.qualifiedByAgentName || undefined,
-              activeOwnerName: item.activeOwnerName || undefined,
-              activeOwnerRole: item.activeOwnerRole || undefined,
-              isCovered: Boolean(item.isCovered),
-              coveredByName: item.coveredByName || undefined,
-              assignedIrmId: item.assignedIrmId ? String(item.assignedIrmId) : (item.customFields?.assignedIrmId ? String(item.customFields.assignedIrmId) : undefined),
-              assignedIrmName: item.assignedIrmName || item.customFields?.assignedIrmName || '',
-              assignedIrmAt: item.assignedIrmAt || item.customFields?.assignedIrmAt || undefined,
-              assignedAt: item.assignedAt || item.createdAt || undefined,
-              customFields: item.customFields || {},
-            }));
-            setLeads(apiLeads);
-          } else {
-            setLeads([]);
-            setLoadError(res?.message || 'Failed to load pending leads from server.');
-          }
-        } catch (e: any) {
-          console.error('Failed to load pending leads:', e);
+      try {
+        setLoadError(null);
+        const res = await apiClient.get<any>('/sales-executive/leads?page=1&pageSize=1000&status=all&assignment=all');
+        if (res.success && res.data && res.data.items) {
+          const apiLeads = res.data.items.map((item: any) => ({
+            ...item,
+            id: String(item.id),
+            assignedAgentId: item.assignedAgentId ? String(item.assignedAgentId) : undefined,
+            assignedAgentName: item.assignedAgentName || item.assignedAgent?.name || '',
+            assignedAgentRole: item.assignedAgentRole || item.assignedAgent?.role?.code || undefined,
+            assignedSalesExecutiveId: item.assignedSalesExecutiveId ? String(item.assignedSalesExecutiveId) : undefined,
+            assignedSalesExecutiveName: item.assignedSalesExecutiveName || undefined,
+            assignedSalesExecutiveAt: item.assignedSalesExecutiveAt || undefined,
+            transferredBySalesExecutiveName: item.transferredBySalesExecutiveName || item.customFields?.qualifiedByAgentName || undefined,
+            activeOwnerName: item.activeOwnerName || undefined,
+            activeOwnerRole: item.activeOwnerRole || undefined,
+            isCovered: Boolean(item.isCovered),
+            coveredByName: item.coveredByName || undefined,
+            assignedIrmId: item.assignedIrmId ? String(item.assignedIrmId) : (item.customFields?.assignedIrmId ? String(item.customFields.assignedIrmId) : undefined),
+            assignedIrmName: item.assignedIrmName || item.customFields?.assignedIrmName || '',
+            assignedIrmAt: item.assignedIrmAt || item.customFields?.assignedIrmAt || undefined,
+            assignedAt: item.assignedAt || item.createdAt || undefined,
+            customFields: item.customFields || {},
+          }));
+          setLeads(apiLeads);
+        } else {
           setLeads([]);
-          setLoadError(e?.message || 'Failed to load pending leads from server.');
+          setLoadError(res?.message || 'Failed to load pending leads from server.');
         }
+      } catch (e: any) {
+        console.error('Failed to load pending leads:', e);
+        setLeads([]);
+        setLoadError(e?.message || 'Failed to load pending leads from server.');
       }
     } finally {
       setLoading(false);
@@ -379,9 +374,7 @@ export const PendingLeadsPage: React.FC = () => {
       assignmentStatus: 'assigned',
     };
 
-    if (apiClient.isMockMode()) {
-      storageService.saveLead(updatedLead);
-    } else if (isJaminAdmin) {
+    if (isJaminAdmin) {
       // Jamin: use the audited reassign endpoint (validates the target is an active Sales Executive)
       try {
         const res = await apiClient.post<any>('/ghl/leads/reassign', {

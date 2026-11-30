@@ -13,7 +13,6 @@ export interface PagedResult<T = any> {
   totalPages: number;
 }
 
-import { isMockMode as envIsMockMode } from '../config/environment';
 import { getAuthToken } from '../utils/authHeaders';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
@@ -44,10 +43,6 @@ const UPLOAD_TIMEOUT_MS = 120000;
 class ApiClient {
   getBaseUrl(): string {
     return API_BASE_URL;
-  }
-
-  isMockMode(): boolean {
-    return envIsMockMode();
   }
 
   private getHeaders(): HeadersInit {

@@ -24,7 +24,6 @@ import { Deal } from '../../../types';
 import { KycChecklist } from '../../../services/kycService';
 import { useAuth } from '../../../context/AuthContext';
 import { PERMISSIONS } from '../../../constants/permissions';
-import { isMockMode } from '../../../config/environment';
 import { fetchLiveKycForDeal } from '../helpers/fetchLiveKyc';
 import { EXTERNAL_VERIFICATION_LINKS } from '../../../constants/externalLinks';
 import { maskAadhaar, maskAccount } from '../../../utils/kycValidators';
@@ -724,7 +723,6 @@ export const KycVerifyModal: React.FC<KycVerifyModalProps> = ({
   const patchDraft = useCallback(async () => {
     persistDraftLocally(deal.id, sections);
 
-    if (isMockMode()) return;
     if (typeof resolvedKycId !== 'number' && !/^\d+$/.test(String(resolvedKycId))) return;
 
     try {
@@ -836,10 +834,10 @@ export const KycVerifyModal: React.FC<KycVerifyModalProps> = ({
         }
       }
 
-      if (!isMockMode() && !resolvedKycId) {
+      if (!resolvedKycId) {
         throw new Error('No KYC record was found for this investor, so nothing could be saved. Submit the KYC (assisted or by link) first.');
       }
-      if (!isMockMode() && resolvedKycId && (/^\d+$/.test(String(resolvedKycId)) || typeof resolvedKycId === 'number')) {
+      if (resolvedKycId && (/^\d+$/.test(String(resolvedKycId)) || typeof resolvedKycId === 'number')) {
         const res = await apiClient.fetchRaw(`/irm/kyc/${resolvedKycId}/details`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },

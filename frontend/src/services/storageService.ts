@@ -29,7 +29,6 @@ import {
   IrmProfile,
 } from '../types';
 import { DEFAULT_TENANTS } from '../constants/defaultTenants';
-import { isMockMode } from '../config/environment';
 import { DEFAULT_CUSTOM_FIELD_DEFINITIONS } from '../constants/customFields';
 import { apiClient } from './apiClient';
 
@@ -39,10 +38,6 @@ class StorageService {
   constructor() {
     this.runLeadsDedupMigration();
     this.cleanupFakeRuntimeData();
-  }
-
-  isMockMode(): boolean {
-    return isMockMode();
   }
 
   private runLeadsDedupMigration(): void {
@@ -60,7 +55,6 @@ class StorageService {
   private cleanupFakeRuntimeData(): void {
     try {
       if (typeof window === 'undefined' || !window.localStorage) return;
-      if (isMockMode()) return;
 
       // 1. Purge fake follow-ups (only confirmed exact fixture IDs)
       const exactFakeFollowupIds = new Set([
