@@ -136,4 +136,97 @@ public class RecordingPlaybackController : ControllerBase
             return StatusCode(500, "Failed to retrieve recording.");
         }
     }
+
+    /// <summary>
+    /// GET /api/voice/recordings/{callRecordId}/transcript
+    /// Returns the transcript of the call (Twilio Voice Intelligence). The first request starts the transcription;
+    /// later requests return status "processing" until it is ready, then the text (which is saved on the call record).
+    /// </summary>
+    [HttpGet("{callRecordId:int}/transcript")]
+    public async Task<IActionResult> GetTranscript(int callRecordId, CancellationToken ct = default)
+    {
+        var settings = _twilioOptions.Value;
+        if (string.IsNullOrWhiteSpace(settings.AccountSid) || string.IsNullOrWhiteSpace(settings.AuthToken) || string.IsNullOrWhiteSpace(settings.IntelligenceServiceSid))
+            return Ok(new { status = "unavailable", text = (string?)null, message = "Transcripts are not enabled on this server." });
+
+        var role = (_currentUser.Role ?? "").ToLowerInvariant();
+        var companyId = _currentUser.CompanyId;
+        var call = await _context.CallRecords.FirstOrDefaultAsync(c => c.Id == callRecordId, ct);
+        if (call == null) return NotFound("Call record not found.");
+        if (role != "super_admin" && companyId.HasValue && call.CompanyId != companyId.Value) return StatusCode(403, "Access denied.");
+
+        if (!string.IsNullOrWhiteSpace(call.Transcript))
+            return Ok(new { status = "completed", text = call.Transcript, message = (string?)null });
+
+        TwilioClient.Init(settings.AccountSid, settings.AuthToken);
+        string? recordingSid = null;
+        if (!string.IsNullOrWhiteSpace(call.RecordingUrl) && call.RecordingUrl.StartsWith("recording:"))
+            recordingSid = call.RecordingUrl.Substring("recording:".Length);
+        else if (!string.IsNullOrWhiteSpace(call.TwilioCallSid))
+        {
+            var found = await RecordingResource.ReadAsync(callSid: call.TwilioCallSid, limit: 5);
+            var ready = found.FirstOrDefault(r => r.Status == RecordingResource.StatusEnum.Completed);
+            if (ready != null)
+            {
+                recordingSid = ready.Sid;
+                call.RecordingUrl = $"recording:{ready.Sid}";
+                await _context.SaveChangesAsync(ct);
+            }
+        }
+        if (recordingSid == null)
+            return Ok(new { status = "no_recording", text = (string?)null, message = "No recording for this call yet." });
+
+        try
+        {
+            var http = _httpClientFactory.CreateClient("TwilioApi");
+            var basic = Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes($"{settings.AccountSid}:{settings.AuthToken}"));
+            http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", basic);
+
+            async Task<System.Text.Json.JsonElement> J(HttpResponseMessage r)
+            {
+                var body = await r.Content.ReadAsStringAsync(ct);
+                if (!r.IsSuccessStatusCode) throw new InvalidOperationException($"Twilio {(int)r.StatusCode}: {body}");
+                return System.Text.Json.JsonDocument.Parse(body).RootElement.Clone();
+            }
+
+            var list = await J(await http.GetAsync($"https://intelligence.twilio.com/v2/Transcripts?SourceSid={recordingSid}", ct));
+            string? tSid = null, tStatus = null;
+            foreach (var t in list.GetProperty("transcripts").EnumerateArray())
+            {
+                if (t.GetProperty("service_sid").GetString() == settings.IntelligenceServiceSid)
+                {
+                    tSid = t.GetProperty("sid").GetString();
+                    tStatus = t.GetProperty("status").GetString();
+                    break;
+                }
+            }
+
+            if (tSid == null)
+            {
+                var channel = System.Text.Json.JsonSerializer.Serialize(new { media_properties = new { source_sid = recordingSid } });
+                var created = await J(await http.PostAsync("https://intelligence.twilio.com/v2/Transcripts",
+                    new FormUrlEncodedContent(new Dictionary<string, string> { ["ServiceSid"] = settings.IntelligenceServiceSid, ["Channel"] = channel }), ct));
+                return Ok(new { status = "processing", text = (string?)null, message = "Transcription started. Check again in a minute." });
+            }
+
+            if (tStatus == "failed" || tStatus == "canceled")
+                return Ok(new { status = "failed", text = (string?)null, message = "Transcription failed." });
+            if (tStatus != "completed")
+                return Ok(new { status = "processing", text = (string?)null, message = "Transcription in progress." });
+
+            var sentences = await J(await http.GetAsync($"https://intelligence.twilio.com/v2/Transcripts/{tSid}/Sentences", ct));
+            var lines = sentences.GetProperty("sentences").EnumerateArray()
+                .Select(s => $"{(s.GetProperty("media_channel").GetInt32() == 1 ? "Agent" : "Customer")}: {s.GetProperty("transcript").GetString()}")
+                .ToList();
+            var text = lines.Count == 0 ? "(No speech detected in this call.)" : string.Join("\n", lines);
+            call.Transcript = text;
+            await _context.SaveChangesAsync(ct);
+            return Ok(new { status = "completed", text, message = (string?)null });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Transcript lookup failed for call {CallRecordId}", callRecordId);
+            return Ok(new { status = "failed", text = (string?)null, message = "Could not fetch the transcript." });
+        }
+    }
 }

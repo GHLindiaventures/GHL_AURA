@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { CallTranscriptView } from '../../components/common/CallTranscriptView';
 import { CallRecordingPlayer } from '../../components/common/CallRecordingPlayer';
 import { History, Phone, FileText, Download, AlertCircle, Users, ShieldAlert, Calendar, Clock } from 'lucide-react';
 import Papa from 'papaparse';
@@ -723,13 +724,13 @@ export const CallHistoryPage: React.FC = () => {
                 <div className="card" style={{ padding: 18 }}>
                   <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ textTransform: 'uppercase', color: 'var(--text-muted)', fontSize: 12 }}>Call Transcript</span>
-                    <span className={`badge ${transcriptCall.transcription && !transcriptCall.transcription.startsWith('Automated Call Transcript: Agent') ? 'badge-success' : 'badge-neutral'}`} style={{ fontSize: 11 }}>
-                      {transcriptCall.transcription && !transcriptCall.transcription.startsWith('Automated Call Transcript: Agent') ? 'Transcript Available' : 'Not Available'}
+                    <span className={`badge ${(transcriptCall.transcription || transcriptCall.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`} style={{ fontSize: 11 }}>
+                      {(transcriptCall.transcription || transcriptCall.twilioCallSid) ? 'Transcript Available' : 'Not Available'}
                     </span>
                   </div>
-                  {transcriptCall.transcription && !transcriptCall.transcription.startsWith('Automated Call Transcript: Agent') ? (
+                  {(transcriptCall.transcription || transcriptCall.twilioCallSid) ? (
                     <p style={{ fontSize: 13, color: 'var(--text-primary)', lineHeight: 1.6, whiteSpace: 'pre-wrap', margin: 0 }}>
-                      {transcriptCall.transcription}
+                      <CallTranscriptView callId={transcriptCall.id} twilioCallSid={transcriptCall.twilioCallSid} transcription={transcriptCall.transcription} />
                     </p>
                   ) : (
                     <div

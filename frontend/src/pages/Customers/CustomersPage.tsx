@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { CallTranscriptView } from '../../components/common/CallTranscriptView';
 import { CallRecordingPlayer } from '../../components/common/CallRecordingPlayer';
 import {
   Building2,
@@ -1629,13 +1630,13 @@ export const CustomersPage: React.FC = () => {
                                         <FileText size={14} />
                                         <span>Call Transcript</span>
                                       </div>
-                                      <span className={`badge badge-sm ${c.transcription ? 'badge-success' : 'badge-neutral'}`}>
-                                        {c.transcription ? 'Transcript Available' : 'Transcript unavailable'}
+                                      <span className={`badge badge-sm ${(c.transcription || c.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`}>
+                                        {(c.transcription || c.twilioCallSid) ? 'Transcript Available' : 'Transcript unavailable'}
                                       </span>
                                     </div>
-                                    {c.transcription ? (
+                                    {(c.transcription || c.twilioCallSid) ? (
                                       <div className="customer-call-transcript-wrap">
-                                        <p className="customer-call-transcript-text">{c.transcription}</p>
+                                        <p className="customer-call-transcript-text"><CallTranscriptView callId={c.id} twilioCallSid={c.twilioCallSid} transcription={c.transcription} /></p>
                                       </div>
                                     ) : (
                                       <div className="customer-call-diagnostic-box">
@@ -1838,14 +1839,14 @@ export const CustomersPage: React.FC = () => {
                                     <FileText size={14} />
                                     <span>Call Transcript</span>
                                   </div>
-                                  <span className={`badge badge-sm ${c.transcription ? 'badge-success' : 'badge-neutral'}`}>
-                                    {c.transcription ? 'Transcript Available' : 'Transcript unavailable'}
+                                  <span className={`badge badge-sm ${(c.transcription || c.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`}>
+                                    {(c.transcription || c.twilioCallSid) ? 'Transcript Available' : 'Transcript unavailable'}
                                   </span>
                                 </div>
 
-                                {c.transcription ? (
+                                {(c.transcription || c.twilioCallSid) ? (
                                   <div className="customer-call-transcript-wrap">
-                                    <p className="customer-call-transcript-text">{c.transcription}</p>
+                                    <p className="customer-call-transcript-text"><CallTranscriptView callId={c.id} twilioCallSid={c.twilioCallSid} transcription={c.transcription} /></p>
                                   </div>
                                 ) : (
                                   <div className="customer-call-diagnostic-box">

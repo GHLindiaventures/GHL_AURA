@@ -34,6 +34,9 @@ public class TwilioSettings
     /// <summary>Auth Token used only for server-side webhook signature validation. Never sent to browser.</summary>
     public string AuthToken { get; set; } = string.Empty;
 
+    /// <summary>Twilio Voice Intelligence service SID (GA...) used to transcribe call recordings. Empty = transcripts off.</summary>
+    public string IntelligenceServiceSid { get; set; } = string.Empty;
+
     /// <summary>SMS sender number (E.164). Defaults to <see cref="CallerNumber"/>.</summary>
     public string SmsFrom { get; set; } = string.Empty;
 
