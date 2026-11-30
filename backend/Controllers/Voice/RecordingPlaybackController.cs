@@ -126,9 +126,10 @@ public class RecordingPlaybackController : ControllerBase
                 return StatusCode(502, "Failed to retrieve recording from provider.");
             }
 
-            var stream = await response.Content.ReadAsStreamAsync(ct);
+            // Buffer the audio: the HTTP response is disposed when this action returns, so it cannot be streamed lazily.
+            var audio = await response.Content.ReadAsByteArrayAsync(ct);
             Response.Headers["Content-Disposition"] = $"inline; filename=\"call-{callRecordId}.mp3\"";
-            return File(stream, "audio/mpeg");
+            return File(audio, "audio/mpeg", enableRangeProcessing: true);
         }
         catch (Exception ex)
         {
