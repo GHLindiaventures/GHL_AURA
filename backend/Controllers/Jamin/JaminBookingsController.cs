@@ -3,6 +3,7 @@ using backend.DTOs.Common;
 using backend.DTOs.Jamin;
 using backend.Extensions;
 using backend.Models.Entities;
+using backend.Services.Implementations.Jamin;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -105,13 +106,18 @@ public class JaminBookingsController : JaminTenantControllerBase
                 if (hasActiveBooking)
                     return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult("This plot already has an active reservation or booking."));
 
-                if (plot.Status != "Available" && !(plot.Status == "Hold" && plot.HeldByCustomerPhone == dto.CustomerPhone.Trim()))
-                    return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult("Plot is not available for this buyer."));
+                var isAdminCaller = User.IsInRole("company_admin") || User.IsInRole("super_admin") || User.IsInRole("admin") || User.IsInRole("sales_manager");
+                if (plot.Status != "Available"
+                    && !(plot.Status == "Hold" && (isAdminCaller || JaminHoldLedger.IsHolder(plot, dto.LeadId, dto.CustomerId, dto.CustomerPhone))))
+                    return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult(
+                        plot.Status == "Hold" ? "This plot is on hold for another buyer." : "Plot is not available for this buyer."));
 
                 project = await _db.JaminProjects.FirstOrDefaultAsync(p => p.Id == plot.ProjectId && p.CompanyId == companyId, ct);
             }
 
-            var basePrice = dto.BasePrice ?? (plot?.Price ?? dto.TotalPlotPrice);
+            // The original amount is always calculated server-side from the plot's rate x area (the client cannot set it);
+            // the agent may edit the final agreement value, and both are stored.
+            var basePrice = plot != null ? JaminBookingRules.CalculatedPlotAmount(plot) : (dto.BasePrice ?? dto.TotalPlotPrice);
             var devCharges = dto.DevelopmentCharges ?? 0;
             var discounts = dto.ApprovedDiscounts ?? 0;
             var totalPrice = dto.TotalPlotPrice > 0 ? dto.TotalPlotPrice : (basePrice + devCharges - discounts);
@@ -129,6 +135,15 @@ public class JaminBookingsController : JaminTenantControllerBase
 
             var agentId = dto.AssignedAgentId ?? matchedLead?.AssignedAgentId ?? User.GetUserId();
             var agent = agentId > 0 ? await _db.Users.FirstOrDefaultAsync(u => u.Id == agentId && u.CompanyId == companyId, ct) : null;
+
+            // Mandatory details: nothing is confirmed until they are all present (holds are validated by the hold workflow).
+            if (!dto.IsHold)
+            {
+                var missing = JaminBookingRules.MissingBookingDetails(dto, totalPrice, agent != null);
+                if (missing.Count > 0)
+                    return BadRequest(ApiResponse<JaminBookingResponseDto>.FailureResult(
+                        $"The booking cannot be confirmed yet. Missing or invalid: {string.Join(", ", missing)}.", missing));
+            }
 
             // 2. Resolve existing Customer if provided (do NOT create new customer yet until token is verified!)
             Customer? customer = null;
@@ -170,6 +185,13 @@ public class JaminBookingsController : JaminTenantControllerBase
                 CreatedAt = DateTime.UtcNow
             };
 
+            if (!dto.IsHold && basePrice > 0 && Math.Round(totalPrice) != Math.Round(basePrice))
+            {
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                var editNote = $"[Agreement value edited from {basePrice.ToString("N0", inv)} (rate x area) to {totalPrice.ToString("N0", inv)} by {User.GetUserName()}]";
+                booking.Notes = string.IsNullOrWhiteSpace(booking.Notes) ? editNote : $"{booking.Notes}\n{editNote}";
+            }
+
             _db.JaminBookings.Add(booking);
             await _db.SaveChangesAsync(ct);
 
@@ -210,6 +232,10 @@ public class JaminBookingsController : JaminTenantControllerBase
                 }
                 else
                 {
+                    // A held plot becomes Booked: the hold is converted (and logged), never left dangling.
+                    if (plot.Status == "Hold")
+                        await JaminHoldLedger.CloseActiveAsync(_db, plot.Id, "Converted", new HoldActor(User.GetUserId(), User.GetUserName(), false), DateTime.UtcNow, $"Booking #{booking.Id}.", ct);
+                    plot.HoldAgentId = null; plot.HoldAmount = null; plot.HoldPaymentStatus = null;
                     plot.Status = "Booked";
                     plot.HeldByCustomerId = customer?.Id;
                     plot.HeldByCustomerName = booking.CustomerName;
@@ -220,6 +246,14 @@ public class JaminBookingsController : JaminTenantControllerBase
                 plot.UpdatedAt = DateTime.UtcNow;
 
                 if (project != null) await RecalculateInventoryAsync(project, ct);
+                await _db.SaveChangesAsync(ct);
+            }
+
+            // The buyer has booked: their pending follow-ups are done and leave the Follow-ups list.
+            if (!isHold)
+            {
+                await JaminBookingRules.CompleteFollowupsForBuyerAsync(_db, companyId, matchedLead?.Id ?? dto.LeadId, customer?.Id ?? dto.CustomerId,
+                    booking.CustomerPhone, booking.PlotNumber, booking.ProjectName, ct);
                 await _db.SaveChangesAsync(ct);
             }
 
@@ -244,7 +278,7 @@ public class JaminBookingsController : JaminTenantControllerBase
     /// Upon verified token receipt, converts Lead into an Active Customer with linked history.
     /// </summary>
     [HttpPost("{id:int}/verify-payment")]
-    [Authorize(Roles = "company_admin,super_admin,sales_manager,admin")]
+    [Authorize(Roles = "company_admin,super_admin,sales_manager,admin,sales_executive")]
     public async Task<IActionResult> VerifyPayment(int id, [FromBody] VerifyBookingPaymentRequestDto dto, CancellationToken ct)
     {
         var companyId = JaminCompanyId;
@@ -262,6 +296,9 @@ public class JaminBookingsController : JaminTenantControllerBase
                 .FirstOrDefaultAsync(b => b.Id == id && b.CompanyId == companyId, ct);
 
             if (booking == null) return NotFound(ApiResponse<JaminBookingResponseDto>.FailureResult("Booking not found."));
+            // A sales executive may verify payments only on bookings they are responsible for.
+            if (User.IsInRole("sales_executive") && !User.IsInRole("company_admin") && !User.IsInRole("super_admin") && booking.AssignedAgentId != currentUserId)
+                return StatusCode(403, ApiResponse<JaminBookingResponseDto>.FailureResult("You can verify payments only on your own bookings."));
             if (booking.Status is "Cancelled" or "Voided")
                 return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult("Cannot verify payment on a cancelled booking."));
 
@@ -489,12 +526,7 @@ public class JaminBookingsController : JaminTenantControllerBase
             if (normalizedStatus == "Registration Completed") plot.Status = "Registered";
             else if (normalizedStatus == "Cancelled")
             {
-                plot.Status = "Available";
-                plot.HeldByCustomerId = null;
-                plot.HeldByCustomerName = null;
-                plot.HeldByCustomerPhone = null;
-                plot.HoldByAgent = null;
-                plot.HoldExpiresAt = null;
+                JaminHoldLedger.ReleasePlot(plot, DateTime.UtcNow);
                 booking.CancelledAt = DateTime.UtcNow;
             }
             plot.UpdatedAt = DateTime.UtcNow;
@@ -604,13 +636,7 @@ public class JaminBookingsController : JaminTenantControllerBase
                 var plot = await _db.JaminPlots.FirstOrDefaultAsync(p => p.Id == booking.PlotId.Value && p.CompanyId == companyId, ct);
                 if (plot != null)
                 {
-                    plot.Status = "Available";
-                    plot.HeldByCustomerId = null;
-                    plot.HeldByCustomerName = null;
-                    plot.HeldByCustomerPhone = null;
-                    plot.HoldByAgent = null;
-                    plot.HoldExpiresAt = null;
-                    plot.UpdatedAt = DateTime.UtcNow;
+                    JaminHoldLedger.ReleasePlot(plot, DateTime.UtcNow);
 
                     var project = await _db.JaminProjects.FirstOrDefaultAsync(p => p.Id == plot.ProjectId && p.CompanyId == companyId, ct);
                     if (project != null) await RecalculateInventoryAsync(project, ct);

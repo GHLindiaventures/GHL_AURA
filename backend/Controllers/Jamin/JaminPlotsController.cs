@@ -3,6 +3,7 @@ using backend.DTOs.Common;
 using backend.DTOs.Jamin;
 using backend.Extensions;
 using backend.Models.Entities;
+using backend.Services.Implementations.Jamin;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +19,15 @@ public class JaminPlotsController : JaminTenantControllerBase
     public JaminPlotsController(ApplicationDbContext db) => _db = db;
 
     [HttpGet]
-    public async Task<IActionResult> GetPlots([FromQuery] int? projectId, [FromQuery] string? status, CancellationToken ct)
+    public async Task<IActionResult> GetPlots(
+        [FromQuery] int? projectId,
+        [FromQuery] string? status,
+        [FromQuery] string? facing,
+        [FromQuery] int? minArea,
+        [FromQuery] int? maxArea,
+        [FromQuery] decimal? minPrice,
+        [FromQuery] decimal? maxPrice,
+        CancellationToken ct)
     {
         try
         {
@@ -28,7 +37,23 @@ public class JaminPlotsController : JaminTenantControllerBase
             var query = _db.JaminPlots.AsNoTracking().Where(p => p.CompanyId == companyId);
             if (projectId.HasValue) query = query.Where(p => p.ProjectId == projectId.Value);
             if (!string.IsNullOrWhiteSpace(status) && status != "All") query = query.Where(p => p.Status == status);
-            var plots = (await query.OrderBy(p => p.ProjectId).ThenBy(p => p.PlotNumber).ToListAsync(ct)).Select(ToDto).ToList();
+            if (minArea.HasValue) query = query.Where(p => p.AreaSqFt >= minArea.Value);
+            if (maxArea.HasValue) query = query.Where(p => p.AreaSqFt <= maxArea.Value);
+            if (minPrice.HasValue) query = query.Where(p => p.Price >= minPrice.Value);
+            if (maxPrice.HasValue) query = query.Where(p => p.Price <= maxPrice.Value);
+
+            var rows = await query.OrderBy(p => p.ProjectId).ThenBy(p => p.PlotNumber).ToListAsync(ct);
+
+            // Facing is free text ("North-East", "north east"), so match on a normalized key in memory.
+            var facingKeys = (facing ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(NormalizeFacing)
+                .Where(k => k.Length > 0)
+                .ToHashSet();
+            if (facingKeys.Count > 0)
+                rows = rows.Where(p => facingKeys.Contains(NormalizeFacing(p.Facing))).ToList();
+
+            var plots = rows.Select(ToDto).ToList();
             return Ok(ApiResponse<List<JaminPlotResponseDto>>.SuccessResult(plots));
         }
         catch (Exception ex)
@@ -38,6 +63,67 @@ public class JaminPlotsController : JaminTenantControllerBase
         }
     }
 
+
+    /// <summary>
+    /// Plots a lead has selected: the plot currently held for them, their bookings, and site visits tied to a plot.
+    /// Access follows the normal lead scoping rules (the lead must be visible to the caller).
+    /// </summary>
+    [HttpGet("by-lead/{leadId:int}")]
+    public async Task<IActionResult> GetPlotsForLead(int leadId, [FromServices] backend.Services.Interfaces.ILeadService leadService, CancellationToken ct)
+    {
+        var companyId = JaminCompanyId;
+        var visible = await leadService.GetLeadByIdAsync(leadId, ct);
+        if (!visible.Success || visible.Data == null || visible.Data.CompanyId != companyId)
+            return NotFound(ApiResponse<List<LeadPlotSelectionDto>>.FailureResult("Lead not found."));
+
+        await ExpireOverdueHoldsAsync(companyId, ct);
+
+        var result = new List<LeadPlotSelectionDto>();
+
+        var held = await _db.JaminPlots.AsNoTracking()
+            .Where(p => p.CompanyId == companyId && p.HeldByLeadId == leadId && p.Status == "Hold")
+            .ToListAsync(ct);
+        foreach (var p in held)
+            result.Add(new LeadPlotSelectionDto { PlotId = p.Id, ProjectId = p.ProjectId, PlotNumber = p.PlotNumber, Facing = p.Facing, AreaSqFt = p.AreaSqFt, Price = p.Price, PlotStatus = p.Status, Source = "Hold", SourceStatus = "Hold", HoldExpiresAt = p.HoldExpiresAt, SelectedAt = p.UpdatedAt ?? p.CreatedAt });
+
+        var bookings = await _db.JaminBookings.AsNoTracking()
+            .Include(b => b.Plot)
+            .Where(b => b.CompanyId == companyId && b.LeadId == leadId && b.PlotId != null
+                        && b.Status != "Cancelled" && b.Status != "Voided" && b.Status != "Hold Expired")
+            .ToListAsync(ct);
+        foreach (var b in bookings.Where(b => b.Plot != null))
+        {
+            var p = b.Plot!;
+            result.Add(new LeadPlotSelectionDto { PlotId = p.Id, ProjectId = p.ProjectId, PlotNumber = p.PlotNumber, Facing = p.Facing, AreaSqFt = p.AreaSqFt, Price = p.Price, PlotStatus = p.Status, Source = "Booking", SourceStatus = b.Status, SelectedAt = b.CreatedAt });
+        }
+
+        // A site visit can cover several plots; list each one (older visits only have the single PlotId).
+        var visits = await _db.SiteVisits.AsNoTracking()
+            .Include(v => v.Plot)
+            .Include(v => v.VisitPlots).ThenInclude(vp => vp.Plot)
+            .Where(v => v.TenantId == companyId && v.LeadId == leadId && v.PlotId != null
+                        && v.Status != "Cancelled")
+            .ToListAsync(ct);
+        foreach (var v in visits)
+        {
+            var plots = v.VisitPlots.Where(vp => vp.Plot != null).Select(vp => vp.Plot!).ToList();
+            if (plots.Count == 0 && v.Plot != null) plots.Add(v.Plot);
+            foreach (var p in plots)
+                result.Add(new LeadPlotSelectionDto { PlotId = p.Id, ProjectId = p.ProjectId, PlotNumber = p.PlotNumber, Facing = p.Facing, AreaSqFt = p.AreaSqFt, Price = p.Price, PlotStatus = p.Status, Source = "SiteVisit", SourceStatus = v.Status, SelectedAt = v.CreatedAt });
+        }
+
+        var projectIds = result.Select(r => r.ProjectId).Distinct().ToList();
+        var names = await _db.JaminProjects.AsNoTracking()
+            .Where(pr => pr.CompanyId == companyId && projectIds.Contains(pr.Id))
+            .ToDictionaryAsync(pr => pr.Id, pr => pr.Name, ct);
+        foreach (var r in result) r.ProjectName = names.GetValueOrDefault(r.ProjectId);
+
+        return Ok(ApiResponse<List<LeadPlotSelectionDto>>.SuccessResult(
+            result.OrderByDescending(r => r.SelectedAt).ToList()));
+    }
+
+    private static string NormalizeFacing(string? value) =>
+        new string((value ?? string.Empty).Where(char.IsLetter).ToArray()).ToLowerInvariant();
 
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetPlot(int id, CancellationToken ct)
@@ -103,7 +189,12 @@ public class JaminPlotsController : JaminTenantControllerBase
         if (dto.Notes != null) plot.Notes = dto.Notes.Trim();
         if (dto.Status != null && dto.Status != plot.Status)
         {
-            plot.Status = dto.Status;
+            if (dto.Status == "Available" && plot.Status == "Hold")
+            {
+                await JaminHoldLedger.CloseActiveAsync(_db, plot.Id, "Released", Actor(), DateTime.UtcNow, "Set to Available by an admin.", ct);
+                JaminHoldLedger.ReleasePlot(plot, DateTime.UtcNow);
+            }
+            else plot.Status = dto.Status;
             var project = await _db.JaminProjects.FirstOrDefaultAsync(p => p.Id == plot.ProjectId && p.CompanyId == plot.CompanyId, ct);
             if (project != null) await RecalculateInventoryAsync(project, ct);
         }
@@ -116,24 +207,76 @@ public class JaminPlotsController : JaminTenantControllerBase
         return Ok(ApiResponse<JaminPlotResponseDto>.SuccessResult(ToDto(plot), "Plot updated."));
     }
 
+    private bool IsAdminUser => User.IsInRole("company_admin") || User.IsInRole("super_admin") || User.IsInRole("admin") || User.IsInRole("sales_manager");
+
+    private HoldActor Actor()
+    {
+        var name = User.GetUserName();
+        return new HoldActor(User.GetUserId(), string.IsNullOrWhiteSpace(name) ? "Staff" : name, IsAdminUser);
+    }
+
     [HttpPost("{id:int}/hold")]
     public async Task<IActionResult> HoldPlot(int id, [FromBody] HoldPlotRequestDto dto, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(dto.CustomerName) || string.IsNullOrWhiteSpace(dto.CustomerPhone) || dto.HoldDays is < 1 or > 30)
-            return BadRequest(ApiResponse<JaminPlotResponseDto>.FailureResult("Customer name, phone, and a hold period between 1 and 30 days are required."));
         var plot = await _db.JaminPlots.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == JaminCompanyId, ct);
         if (plot == null) return NotFound(ApiResponse<JaminPlotResponseDto>.FailureResult("Plot not found."));
-        if (plot.Status == "Hold" && plot.HoldExpiresAt <= DateTime.UtcNow)
-        {
-            plot.Status = "Available"; plot.HeldByCustomerId = null; plot.HeldByCustomerName = null; plot.HeldByCustomerPhone = null; plot.HoldByAgent = null; plot.HoldExpiresAt = null;
-        }
-        if (plot.Status != "Available") return Conflict(ApiResponse<JaminPlotResponseDto>.FailureResult("Only available plots can be placed on hold."));
-        plot.Status = "Hold"; plot.HeldByCustomerId = dto.HeldByCustomerId; plot.HeldByCustomerName = dto.CustomerName.Trim(); plot.HeldByCustomerPhone = dto.CustomerPhone.Trim(); plot.HoldByAgent = dto.HoldByAgent?.Trim();
-        plot.HoldExpiresAt = DateTime.UtcNow.AddDays(dto.HoldDays); plot.UpdatedAt = DateTime.UtcNow;
+        var now = DateTime.UtcNow;
+        // An overdue hold is released first, so the plot can be held again.
+        if (await JaminHoldLedger.ExpireIfDueAsync(_db, plot, now, ct)) await _db.SaveChangesAsync(ct);
+
+        var (error, _) = await JaminHoldLedger.PlaceAsync(_db, plot, dto, Actor(), now, ct);
+        if (error != null)
+            return error.StartsWith("Only available") ? Conflict(ApiResponse<JaminPlotResponseDto>.FailureResult(error))
+                : error.StartsWith("You can hold") ? StatusCode(403, ApiResponse<JaminPlotResponseDto>.FailureResult(error))
+                : BadRequest(ApiResponse<JaminPlotResponseDto>.FailureResult(error));
+
         var holdProject = await _db.JaminProjects.FirstOrDefaultAsync(p => p.Id == plot.ProjectId && p.CompanyId == plot.CompanyId, ct);
         if (holdProject != null) await RecalculateInventoryAsync(holdProject, ct);
         await _db.SaveChangesAsync(ct);
         return Ok(ApiResponse<JaminPlotResponseDto>.SuccessResult(ToDto(plot), "Plot placed on hold."));
+    }
+
+    /// <summary>Extend or change a hold's expiry (responsible agent or admin).</summary>
+    [HttpPost("{id:int}/hold/extend")]
+    public async Task<IActionResult> ExtendHold(int id, [FromBody] ExtendHoldRequestDto dto, CancellationToken ct)
+    {
+        var plot = await _db.JaminPlots.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == JaminCompanyId, ct);
+        if (plot == null) return NotFound(ApiResponse<JaminPlotResponseDto>.FailureResult("Plot not found."));
+        var now = DateTime.UtcNow;
+        if (await JaminHoldLedger.ExpireIfDueAsync(_db, plot, now, ct))
+        {
+            await _db.SaveChangesAsync(ct);
+            return Conflict(ApiResponse<JaminPlotResponseDto>.FailureResult("This hold has already expired."));
+        }
+        var error = await JaminHoldLedger.ExtendAsync(_db, plot, dto, Actor(), now, ct);
+        if (error != null)
+            return error.StartsWith("Only the agent") ? StatusCode(403, ApiResponse<JaminPlotResponseDto>.FailureResult(error))
+                : BadRequest(ApiResponse<JaminPlotResponseDto>.FailureResult(error));
+        await _db.SaveChangesAsync(ct);
+        return Ok(ApiResponse<JaminPlotResponseDto>.SuccessResult(ToDto(plot), "Hold updated."));
+    }
+
+    /// <summary>Finance / admin verifies or rejects the hold payment.</summary>
+    [HttpPost("{id:int}/hold/verify-payment")]
+    public async Task<IActionResult> VerifyHoldPayment(int id, [FromBody] VerifyHoldPaymentRequestDto dto, CancellationToken ct)
+    {
+        var plot = await _db.JaminPlots.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == JaminCompanyId, ct);
+        if (plot == null) return NotFound(ApiResponse<JaminPlotResponseDto>.FailureResult("Plot not found."));
+        var error = await JaminHoldLedger.VerifyPaymentAsync(_db, plot, dto.Approve, dto.Notes, Actor(), DateTime.UtcNow, ct);
+        if (error != null)
+            return error.StartsWith("Only finance") ? StatusCode(403, ApiResponse<JaminPlotResponseDto>.FailureResult(error))
+                : BadRequest(ApiResponse<JaminPlotResponseDto>.FailureResult(error));
+        await _db.SaveChangesAsync(ct);
+        return Ok(ApiResponse<JaminPlotResponseDto>.SuccessResult(ToDto(plot), dto.Approve ? "Hold payment verified." : "Hold payment rejected."));
+    }
+
+    /// <summary>Every hold this plot has had, with payment details and a timeline of each.</summary>
+    [HttpGet("{id:int}/hold-history")]
+    public async Task<IActionResult> GetHoldHistory(int id, CancellationToken ct)
+    {
+        if (!await _db.JaminPlots.AnyAsync(p => p.Id == id && p.CompanyId == JaminCompanyId, ct))
+            return NotFound(ApiResponse<List<PlotHoldDto>>.FailureResult("Plot not found."));
+        return Ok(ApiResponse<List<PlotHoldDto>>.SuccessResult(await JaminHoldLedger.HistoryAsync(_db, id, JaminCompanyId, ct)));
     }
 
     [HttpPost("{id:int}/release")]
@@ -152,13 +295,12 @@ public class JaminPlotsController : JaminTenantControllerBase
             if (plot == null) return NotFound(ApiResponse<JaminPlotResponseDto>.FailureResult("Plot not found."));
             if (plot.Status != "Hold") return Conflict(ApiResponse<JaminPlotResponseDto>.FailureResult("Plot is not on hold."));
 
-            plot.Status = "Available";
-            plot.HeldByCustomerId = null;
-            plot.HeldByCustomerName = null;
-            plot.HeldByCustomerPhone = null;
-            plot.HoldByAgent = null;
-            plot.HoldExpiresAt = null;
-            plot.UpdatedAt = DateTime.UtcNow;
+            var activeHold = await JaminHoldLedger.GetActiveAsync(_db, plot.Id, ct);
+            if (!JaminHoldLedger.CanManage(activeHold, Actor()))
+                return StatusCode(403, ApiResponse<JaminPlotResponseDto>.FailureResult("Only the agent responsible for this hold (or an admin) can release it."));
+
+            await JaminHoldLedger.CloseActiveAsync(_db, plot.Id, "Released", Actor(), DateTime.UtcNow, null, ct);
+            JaminHoldLedger.ReleasePlot(plot, DateTime.UtcNow);
 
             var activeHoldBookings = await _db.JaminBookings
                 .Where(b => b.CompanyId == companyId && b.PlotId == plot.Id && b.Status == "Hold")
@@ -211,9 +353,9 @@ public class JaminPlotsController : JaminTenantControllerBase
     private static JaminPlotResponseDto ToDto(JaminPlot p) => new()
     {
         Id = p.Id, CompanyId = p.CompanyId, ProjectId = p.ProjectId, PlotNumber = p.PlotNumber,
-        Dimensions = p.Dimensions, AreaSqFt = p.AreaSqFt, Facing = p.Facing, Status = p.Status,
-        Price = p.Price, PricePerSqft = p.PricePerSqft, HeldByCustomerId = p.HeldByCustomerId, HeldByCustomerName = p.HeldByCustomerName, HeldByCustomerPhone = p.HeldByCustomerPhone, HoldByAgent = p.HoldByAgent,
-        HoldExpiresAt = p.HoldExpiresAt, Notes = p.Notes, CreatedAt = p.CreatedAt, UpdatedAt = p.UpdatedAt
+        Dimensions = p.Dimensions, AreaSqFt = p.AreaSqFt, AreaSqM = p.AreaSqM, LayoutX = p.LayoutX, LayoutY = p.LayoutY, LayoutW = p.LayoutW, LayoutH = p.LayoutH, Facing = p.Facing, Status = p.Status,
+        Price = p.Price, PricePerSqft = p.PricePerSqft, HeldByCustomerId = p.HeldByCustomerId, HeldByCustomerName = p.HeldByCustomerName, HeldByCustomerPhone = p.HeldByCustomerPhone, HeldByLeadId = p.HeldByLeadId, HoldByAgent = p.HoldByAgent,
+        HoldExpiresAt = p.HoldExpiresAt, HoldAgentId = p.HoldAgentId, HoldAmount = p.HoldAmount, HoldPaymentStatus = p.HoldPaymentStatus, HoldConfirmed = p.HoldPaymentStatus == "Verified", Notes = p.Notes, CreatedAt = p.CreatedAt, UpdatedAt = p.UpdatedAt
     };
 
     private static bool IsBooked(string status) => status is "Booked" or "Registered" or "Sold";
@@ -237,15 +379,7 @@ public class JaminPlotsController : JaminTenantControllerBase
         {
             var projectIds = expiredPlots.Select(p => p.ProjectId).Distinct().ToList();
             foreach (var p in expiredPlots)
-            {
-                p.Status = "Available";
-                p.HeldByCustomerId = null;
-                p.HeldByCustomerName = null;
-                p.HeldByCustomerPhone = null;
-                p.HoldByAgent = null;
-                p.HoldExpiresAt = null;
-                p.UpdatedAt = now;
-            }
+                await JaminHoldLedger.ExpireIfDueAsync(_db, p, now, ct);
 
             // Also expire any corresponding JaminBookings that were on temporary Hold
             var plotIds = expiredPlots.Select(p => p.Id).ToList();

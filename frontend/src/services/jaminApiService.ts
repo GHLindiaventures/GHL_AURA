@@ -2,7 +2,23 @@
 
 import { apiClient } from './apiClient';
 import { storageService } from './storageService';
-import type { Lead, SiteVisit, Followup, Customer } from '../types';
+import type { Lead, SiteVisit, Followup, Customer, SiteVisitHistoryEntry, PlotHold, PlaceHoldPayload } from '../types';
+
+export interface LeadPlotSelection {
+  plotId: number;
+  projectId: number;
+  projectName?: string | null;
+  plotNumber: string;
+  facing: string;
+  areaSqFt: number;
+  price: number;
+  plotStatus: string;
+  /** 'Hold' | 'Booking' | 'SiteVisit' */
+  source: 'Hold' | 'Booking' | 'SiteVisit' | string;
+  sourceStatus: string;
+  holdExpiresAt?: string | null;
+  selectedAt?: string | null;
+}
 
 export interface JaminAgent {
   id: number;
@@ -79,6 +95,8 @@ export interface ScheduleSiteVisitPayload {
   customerId?: string | number;
   projectId?: string | number;
   plotId?: string | number;
+  /** One or more plots the customer will see; takes precedence over plotId. */
+  plotIds?: Array<string | number>;
   customerName: string;
   customerPhone: string;
   contactType?: 'lead' | 'customer' | string;
@@ -94,10 +112,11 @@ export const jaminApiService = {
   // ── 1. LEADS ───────────────────────────────────────────────────────────────
   async getLeads(isAdmin: boolean = false, agentId?: number, status?: string): Promise<Lead[]> {
     try {
-      const endpoint = isAdmin ? '/leads' : '/sales-executive/leads';
+      // There is no /leads route: both admins and agents read Jamin leads from the sales-executive endpoint (role-scoped by the server).
+      const endpoint = '/sales-executive/leads';
       const params = new URLSearchParams();
-      if (isAdmin) params.append('tenantId', '2');
-      else params.append('companyId', '2');
+      params.append('pageSize', '200');
+      if (isAdmin && !status) params.append('status', 'all');
       if (agentId) params.append('agentId', String(agentId));
       if (status && status !== 'All') params.append('status', status);
 
@@ -148,7 +167,7 @@ export const jaminApiService = {
     const seenPhones = new Set<string>();
 
     try {
-      const res = await apiClient.get<any>('/sales-executive/customers?page=1&pageSize=100&tenantId=2');
+      const res = await apiClient.get<any>('/sales-executive/customers?page=1&pageSize=500');
       const rawList = Array.isArray(res?.data)
         ? res.data
         : (Array.isArray(res?.data?.items) ? res.data.items : (Array.isArray(res?.items) ? res.items : []));
@@ -361,9 +380,20 @@ export const jaminApiService = {
           plotId: sv.plotId ? String(sv.plotId) : undefined,
           projectName: sv.projectName,
           plotNumber: sv.plotNumber || 'Layout Tour',
+          plots: Array.isArray(sv.plots) ? sv.plots.map((p: any) => ({ plotId: String(p.plotId), plotNumber: p.plotNumber || '' })) : [],
           scheduledAt: sv.scheduledAt,
           assignedAgentId: sv.assignedAgentId ? String(sv.assignedAgentId) : '',
           assignedAgentName: sv.assignedAgentName || 'Agent',
+          assignedById: sv.assignedById ? String(sv.assignedById) : undefined,
+          assignedByName: sv.assignedByName || undefined,
+          customerEmail: sv.customerEmail || undefined,
+          statusUpdatedById: sv.statusUpdatedById ? String(sv.statusUpdatedById) : undefined,
+          statusUpdatedByName: sv.statusUpdatedByName || undefined,
+          statusUpdatedAt: sv.statusUpdatedAt || undefined,
+          attendedById: sv.attendedById ? String(sv.attendedById) : undefined,
+          attendedByName: sv.attendedByName || undefined,
+          attendedByRecorded: Boolean(sv.attendedByRecorded),
+          canUpdateStatus: sv.canUpdateStatus !== false,
           status: sv.status,
           contactType: sv.contactType || 'lead',
           visitorNote: sv.visitorNote,
@@ -385,6 +415,7 @@ export const jaminApiService = {
         contactType: payload.contactType || (payload.customerId ? 'customer' : 'lead'),
         projectId: payload.projectId ? Number(payload.projectId) : undefined,
         plotId: payload.plotId ? Number(payload.plotId) : undefined,
+        plotIds: payload.plotIds?.length ? payload.plotIds.map(Number) : undefined,
         customerName: payload.customerName,
         customerPhone: payload.customerPhone,
         projectName: payload.projectName,
@@ -407,9 +438,16 @@ export const jaminApiService = {
           plotId: sv.plotId ? String(sv.plotId) : undefined,
           projectName: sv.projectName,
           plotNumber: sv.plotNumber || '',
+          plots: Array.isArray(sv.plots) ? sv.plots.map((p: any) => ({ plotId: String(p.plotId), plotNumber: p.plotNumber || '' })) : [],
           scheduledAt: sv.scheduledAt,
           assignedAgentId: sv.assignedAgentId ? String(sv.assignedAgentId) : '',
           assignedAgentName: sv.assignedAgentName || 'Agent',
+          assignedById: sv.assignedById ? String(sv.assignedById) : undefined,
+          assignedByName: sv.assignedByName || undefined,
+          customerEmail: sv.customerEmail || undefined,
+          statusUpdatedById: sv.statusUpdatedById ? String(sv.statusUpdatedById) : undefined,
+          statusUpdatedByName: sv.statusUpdatedByName || undefined,
+          statusUpdatedAt: sv.statusUpdatedAt || undefined,
           status: sv.status,
           contactType: sv.contactType || 'lead',
           visitorNote: sv.visitorNote,
@@ -454,6 +492,42 @@ export const jaminApiService = {
       console.error(`Failed to update site visit #${id}`, err);
       return false;
     }
+  },
+
+  /** Like updateSiteVisit, but returns the server's message so the UI can say why a change was refused. */
+  async updateSiteVisitDetailed(id: string | number, data: any): Promise<{ success: boolean; message?: string }> {
+    try {
+      const cleanId = String(id).replace(/\D/g, '') || String(id);
+      const res = await apiClient.put<any>(`/jamin/site-visits/${cleanId}`, data);
+      return { success: Boolean(res && res.success), message: res?.message };
+    } catch (err) {
+      console.error(`Failed to update site visit #${id}`, err);
+      return { success: false, message: err instanceof Error ? err.message : undefined };
+    }
+  },
+
+  /** The visit's timeline: who assigned / reassigned it, status changes and who attended. */
+  async getSiteVisitHistory(id: string | number): Promise<SiteVisitHistoryEntry[]> {
+    try {
+      const cleanId = String(id).replace(/\D/g, '') || String(id);
+      const res = await apiClient.get<any>(`/jamin/site-visits/${cleanId}/history`);
+      if (res && res.success && Array.isArray(res.data)) return res.data as SiteVisitHistoryEntry[];
+    } catch (err) {
+      console.error(`Failed to load history of site visit #${id}`, err);
+    }
+    return [];
+  },
+
+  /** Open site visits per plot (id -> visits), used to warn that a plot is already planned for someone else. */
+  async getPlotUsage(projectId?: string | number): Promise<Record<string, Array<{ visitId: number; scheduledAt: string; status: string; followUpAgentName?: string }>>> {
+    try {
+      const qs = projectId ? `?projectId=${encodeURIComponent(String(projectId))}` : '';
+      const res = await apiClient.get<any>(`/jamin/site-visits/plot-usage${qs}`);
+      if (res && res.success && res.data && typeof res.data === 'object') return res.data;
+    } catch (err) {
+      console.error('Failed to load plot usage', err);
+    }
+    return {};
   },
 
   async cancelSiteVisit(id: string | number, reason?: string): Promise<boolean> {
@@ -662,6 +736,7 @@ export const jaminApiService = {
     bookedPlots: number;
     priceRange: string;
     imageUrl: string;
+    mapQuery: string;
   }>): Promise<{ success: boolean; message?: string }> {
     try {
       const res = await apiClient.put<any>(`/jamin/projects/${id}`, project);
@@ -693,11 +768,16 @@ export const jaminApiService = {
   },
 
   // ── 5. PLOTS INVENTORY ─────────────────────────────────────────────────────
-  async getPlots(projectId?: string, status?: string): Promise<any[]> {
+  async getPlots(projectId?: string, status?: string, filters?: { facing?: string[]; minArea?: number; maxArea?: number; minPrice?: number; maxPrice?: number }): Promise<any[]> {
     try {
       const params = new URLSearchParams();
       if (projectId) params.append('projectId', projectId);
       if (status && status !== 'All') params.append('status', status);
+      if (filters?.facing?.length) params.append('facing', filters.facing.join(','));
+      if (filters?.minArea !== undefined) params.append('minArea', String(filters.minArea));
+      if (filters?.maxArea !== undefined) params.append('maxArea', String(filters.maxArea));
+      if (filters?.minPrice !== undefined) params.append('minPrice', String(filters.minPrice));
+      if (filters?.maxPrice !== undefined) params.append('maxPrice', String(filters.maxPrice));
       const res = await apiClient.get<any>(`/jamin/plots?${params.toString()}`);
       if (res && res.success && Array.isArray(res.data)) {
         return res.data;
@@ -739,6 +819,16 @@ export const jaminApiService = {
     }
   },
 
+  /** Same as updatePlot, but returns the server's reason when the change is refused (e.g. an active booking). */
+  async updatePlotDetailed(id: number | string, plot: Record<string, unknown>): Promise<{ success: boolean; message?: string }> {
+    try {
+      const res = await apiClient.put<any>(`/jamin/plots/${id}`, plot);
+      return { success: Boolean(res && res.success), message: res?.message };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Could not update the plot.' };
+    }
+  },
+
   async updatePlot(id: number | string, plot: Partial<{
     plotNumber: string;
     dimensions: string;
@@ -769,13 +859,16 @@ export const jaminApiService = {
     }
   },
 
-  async holdPlot(plotId: string | number, customerName: string, customerPhone: string, holdDays: number = 7, notes?: string, holdByAgent?: string, heldByCustomerId?: number | string): Promise<boolean> {
+  async holdPlot(plotId: string | number, customerName: string, customerPhone: string, holdDays: number = 7, notes?: string, holdByAgent?: string, heldByCustomerId?: number | string, heldByLeadId?: number | string, holdUntil?: string): Promise<boolean> {
     try {
       const res = await apiClient.post<any>(`/jamin/plots/${plotId}/hold`, {
         heldByCustomerId: heldByCustomerId ? Number(heldByCustomerId) : undefined,
+        heldByLeadId: heldByLeadId ? Number(heldByLeadId) : undefined,
         customerName,
         customerPhone,
         holdDays,
+        // Exact expiry (ISO, UTC). When present the backend uses it instead of holdDays.
+        holdUntil,
         notes,
         holdByAgent,
       });
@@ -784,6 +877,75 @@ export const jaminApiService = {
       console.error(`Failed to place plot #${plotId} on hold`, err);
       return false;
     }
+  },
+
+  /** Places a hold with the full details (expiry, payment, reason). Returns the server's message on failure. */
+  async placeHold(plotId: string | number, payload: PlaceHoldPayload): Promise<{ success: boolean; message?: string }> {
+    try {
+      const res = await apiClient.post<any>(`/jamin/plots/${plotId}/hold`, {
+        ...payload,
+        heldByLeadId: payload.heldByLeadId ? Number(payload.heldByLeadId) : undefined,
+        heldByCustomerId: payload.heldByCustomerId ? Number(payload.heldByCustomerId) : undefined,
+        holdByAgentId: payload.holdByAgentId ? Number(payload.holdByAgentId) : undefined,
+      });
+      return { success: Boolean(res && res.success), message: res?.message };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Could not place the hold.' };
+    }
+  },
+
+  /** Extend or change a hold's expiry (responsible agent or admin). */
+  async extendHold(plotId: string | number, data: { newExpiresAt?: string; addDays?: number; reason?: string }): Promise<{ success: boolean; message?: string }> {
+    try {
+      const res = await apiClient.post<any>(`/jamin/plots/${plotId}/hold/extend`, data);
+      return { success: Boolean(res && res.success), message: res?.message };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Could not update the hold.' };
+    }
+  },
+
+  /** Finance / admin: approve or reject the hold payment. */
+  async verifyHoldPayment(plotId: string | number, approve: boolean, notes?: string): Promise<{ success: boolean; message?: string }> {
+    try {
+      const res = await apiClient.post<any>(`/jamin/plots/${plotId}/hold/verify-payment`, { approve, notes });
+      return { success: Boolean(res && res.success), message: res?.message };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Could not verify the hold payment.' };
+    }
+  },
+
+  /** Every hold the plot has had, newest first, with payments and timelines. */
+  async getHoldHistory(plotId: string | number): Promise<PlotHold[]> {
+    try {
+      const res = await apiClient.get<any>(`/jamin/plots/${plotId}/hold-history`);
+      if (res && res.success && Array.isArray(res.data)) return res.data as PlotHold[];
+    } catch (err) {
+      console.error(`Failed to load hold history of plot #${plotId}`, err);
+    }
+    return [];
+  },
+
+  /** Release a hold, returning the server's reason when it is refused. */
+  async releaseHold(plotId: string | number): Promise<{ success: boolean; message?: string }> {
+    try {
+      const res = await apiClient.post<any>(`/jamin/plots/${plotId}/release`, {});
+      return { success: Boolean(res && res.success), message: res?.message };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Could not release the hold.' };
+    }
+  },
+
+  /** Plots a lead has selected (held for them, booked, or planned for a site visit). */
+  async getPlotsForLead(leadId: string | number): Promise<LeadPlotSelection[]> {
+    try {
+      const res = await apiClient.get<any>(`/jamin/plots/by-lead/${leadId}`);
+      if (res && res.success && Array.isArray(res.data)) {
+        return res.data as LeadPlotSelection[];
+      }
+    } catch (err) {
+      console.error(`Failed to fetch selected plots for lead #${leadId}`, err);
+    }
+    return [];
   },
 
   async releasePlot(plotId: string | number): Promise<boolean> {
@@ -893,6 +1055,18 @@ export const jaminApiService = {
     } catch (err) {
       console.error(`Failed to delete site visit #${id}`, err);
       return false;
+    }
+  },
+
+  /** Remove a site visit; returns the server's message so the UI can say why it was refused. */
+  async removeSiteVisit(id: number | string): Promise<{ success: boolean; message?: string }> {
+    try {
+      const cleanId = String(id).replace(/\D/g, '') || String(id);
+      const res = await apiClient.delete<any>(`/jamin/site-visits/${cleanId}`);
+      return { success: Boolean(res && res.success), message: res?.message };
+    } catch (err) {
+      console.error(`Failed to remove site visit #${id}`, err);
+      return { success: false, message: err instanceof Error ? err.message : undefined };
     }
   },
 

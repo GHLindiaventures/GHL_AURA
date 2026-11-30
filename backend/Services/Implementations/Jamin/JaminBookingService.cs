@@ -2,6 +2,7 @@ using backend.Data;
 using backend.DTOs.Common;
 using backend.DTOs.Jamin;
 using backend.Models.Entities;
+using backend.Models.Enums;
 using backend.Services.Interfaces.Jamin;
 using Microsoft.EntityFrameworkCore;
 
@@ -197,10 +198,17 @@ public class JaminBookingService : IJaminBookingService
         };
 
         _context.JaminBookings.Add(booking);
+
+        // The buyer has booked: their pending follow-ups are done and must leave the Follow-ups list.
+        await CompleteFollowupsForBuyerAsync(leadId, customerId, booking.CustomerPhone, plotNumber, projectName, ct);
+
         await _context.SaveChangesAsync(ct);
 
         return ApiResponse<JaminBookingResponseDto>.SuccessResult(MapToDto(booking), "Plot booked successfully with Token Paid.");
     }
+
+    private Task<int> CompleteFollowupsForBuyerAsync(int? leadId, int? customerId, string? phone, string plotNumber, string projectName, CancellationToken ct)
+        => JaminBookingRules.CompleteFollowupsForBuyerAsync(_context, JaminTenantId, leadId, customerId, phone, plotNumber, projectName, ct);
 
     public async Task<ApiResponse<JaminBookingResponseDto>> UpdateBookingStatusAsync(int id, UpdateJaminBookingStatusDto dto, CancellationToken ct = default)
     {

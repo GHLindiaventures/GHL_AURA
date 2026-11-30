@@ -6,6 +6,7 @@ const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || 'http://localhost:51
 export default defineConfig({
   plugins: [react()],
   test: {
+    environment: 'jsdom',
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],
@@ -14,7 +15,7 @@ export default defineConfig({
   },
   server: {
     host: process.env.VITE_DOCKER === 'true' ? '0.0.0.0' : undefined,
-    allowedHosts: ['rocky-irritant-pointless.ngrok-free.dev'],
+    allowedHosts: true,
     watch: {
       usePolling: true,
       interval: 300,

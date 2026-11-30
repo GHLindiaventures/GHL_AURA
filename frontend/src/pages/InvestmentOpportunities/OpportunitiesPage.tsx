@@ -43,9 +43,11 @@ import { DataTable, Column, RowAction } from '../../components/common/DataTable'
 import { StatusChip } from '../../components/common/StatusChip';
 import { FilterBar } from '../../components/common/FilterBar';
 import { Modal } from '../../components/common/Modal';
+import { ErrorAlertBanner } from '../../components/common/ErrorAlertBanner';
 import { apiUrl } from '../../utils/apiUrl';
 import { getAuthHeaders } from '../../utils/authHeaders';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
+import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 import './OpportunitiesPage.css';
 
 // ─── Stage enum (full ordered list) ─────────────────────────────────────────
@@ -175,6 +177,9 @@ export const OpportunitiesPage: React.FC = () => {
       setOpps(oppsData || []);
       setInvestors(investorsData || []);
       setDeals(dealsData || []);
+      const uid = user?.id ? String(user.id) : (user?.email ? user.email.toLowerCase().trim() : '');
+      const tenantId = tenant?.id || tenant?.slug || 'ghl';
+      markRouteSeen(tenantId, uid, 'opportunities', oppsData || [], (o: any) => String(o.id));
       setAllCalls(callsData || []);
       setAllConsultations(consultationsData || []);
       setAllFollowups(followupsData || []);
@@ -1066,24 +1071,7 @@ export const OpportunitiesPage: React.FC = () => {
         )}
       </div>
 
-      {loadError && (
-        <div
-          className="alert-banner error"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '12px 16px',
-            marginBottom: '16px',
-            borderRadius: '8px',
-            background: 'rgba(239, 68, 68, 0.1)',
-            border: '1px solid rgba(239, 68, 68, 0.3)',
-            color: '#ef4444',
-          }}
-        >
-          <span>{loadError}</span>
-        </div>
-      )}
+      <ErrorAlertBanner message={loadError} />
 
       {/* ── Data table ───────────────────────────────────────────────────── */}
       {(isGhlIrm || isGhlAdmin) ? (

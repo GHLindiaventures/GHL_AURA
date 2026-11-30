@@ -35,8 +35,11 @@ import {
 } from '../../services/ghlApiService';
 import { StatusChip } from '../../components/common/StatusChip';
 import { Modal } from '../../components/common/Modal';
+import { SlotConflictModal } from '../../components/common/SlotConflictModal';
+import { ErrorAlertBanner } from '../../components/common/ErrorAlertBanner';
 import { Drawer } from '../../components/common/Drawer';
 import { LeadDetailDrawerContent } from '../../components/common/LeadDetailDrawerContent';
+import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 type FollowupRoleFilter = 'all' | 'sales_executive' | 'irm';
 import { DateRangePreset } from '../../types/kanban';
 import { adminUserService } from '../../services/adminUserService';
@@ -44,6 +47,8 @@ import { fetchIrmAllLeads, IrmAllLeadsSummary } from '../../services/irmAllLeads
 import { User as UserModel } from '../../types';
 import { getAgentRoleInfo, getAssigningSalesAgentInfo } from '../../utils/agentRoleUtils';
 import { formatSmartScheduleDate, isDateToday, isDateOverdue } from '../../utils/dateUtils';
+import { FollowupBookingDialog, type BookingSelection } from '../../components/common/FollowupBookingDialog';
+import { isJaminAdminUser } from '../../utils/tenantRoles';
 import './FollowupsPage.css';
 import '../Leads/LeadsPage.css';
 
@@ -273,6 +278,20 @@ export const FollowupsPage: React.FC = () => {
     ];
   }, [followups]);
   const [rescheduleItem, setRescheduleItem] = useState<Followup | null>(null);
+
+  // Booking from a follow-up (Jamin): shows the plots the customer visited, or asks for the plot and location.
+  const [bookingFollowup, setBookingFollowup] = useState<Followup | null>(null);
+  const canBookFromFollowup = tenant?.slug === 'jamin';
+  const handleProceedToBooking = (sel: BookingSelection) => {
+    try {
+      sessionStorage.setItem('booking_prefill', JSON.stringify(sel));
+    } catch {
+      /* storage unavailable: Plot Inventory still opens, the booking form just starts empty */
+    }
+    setBookingFollowup(null);
+    setDrawerFollowup(null);
+    window.dispatchEvent(new CustomEvent('nexus_navigate', { detail: 'plots' }));
+  };
   const [newDate, setNewDate] = useState('');
   const [conflictModalData, setConflictModalData] = useState<{
     conflictTime: string;
@@ -337,6 +356,8 @@ export const FollowupsPage: React.FC = () => {
     (tenant?.slug === 'ghl' || tenant?.id === 't-ghl-01' || tenant?.id === '1' || tenant?.slug === '1' || tenant?.name?.toLowerCase().includes('ghl') || user?.companySlug === 'ghl') &&
     isExec;
   const isIrm = roleCode === 'irm';
+  // Jamin Bazaar admin: only Sales Executives exist (no IRM) — no role filter, no IRM labels.
+  const isJaminAdmin = !isGhlAdmin && isJaminAdminUser(tenant, user);
   const canOpenDrawer = isGhlSalesExec || isExec || isAdmin || isIrm;
 
   // ── Admin Filter States ──────────────────────────────────────────────────
@@ -477,6 +498,10 @@ export const FollowupsPage: React.FC = () => {
       });
 
       setFollowups(followupsList);
+      const uid = user?.id ? String(user.id) : (user?.email ? user.email.toLowerCase().trim() : '');
+      const tenantId = tenant?.id || tenant?.slug || 'ghl';
+      const getFuKey = (f: any) => String(f.id || f.followupId || `${f.contactName || f.contactPhone}_${f.scheduledAt || f.date || ''}`);
+      markRouteSeen(tenantId, uid, 'followups', followupsList, getFuKey);
       setCallsList(calls || []);
       setIrmSummaryData(irmSummary);
 
@@ -1667,31 +1692,14 @@ export const FollowupsPage: React.FC = () => {
         </div>
       </div>
 
-      {loadError && (
-        <div
-          className="alert-banner error"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '12px 16px',
-            marginBottom: '16px',
-            borderRadius: '8px',
-            background: 'rgba(239, 68, 68, 0.1)',
-            border: '1px solid rgba(239, 68, 68, 0.3)',
-            color: '#ef4444',
-          }}
-        >
-          <span>{loadError}</span>
-        </div>
-      )}
+      <ErrorAlertBanner message={loadError} />
 
       {/* ── Admin Global Filter Bar ─────────────────────────────────────────── */}
       {isAdmin && (
         <div className="admin-followup-filterbar">
           <div className="admin-followup-filter-group">
-            {/* 1. Role Filter */}
-            <div className="followup-filter-item">
+            {/* 1. Role Filter (GHL only — Jamin has Sales Executives only) */}
+            {!isJaminAdmin && <div className="followup-filter-item">
               <label htmlFor="admin-followup-role" className="followup-filter-label">
                 <Briefcase size={14} color="var(--primary-600)" />
                 Role:
@@ -1705,9 +1713,9 @@ export const FollowupsPage: React.FC = () => {
               >
                 <option value="all">All</option>
                 <option value="sales_executive">Sales Executive</option>
-                <option value="irm">IRM (Investor Relations)</option>
+                {tenant?.slug !== 'jamin' && <option value="irm">IRM (Investor Relations)</option>}
               </select>
-            </div>
+            </div>}
 
             {/* 2. Person Filter (Dynamic based on Role) */}
             <div className="followup-filter-item">
@@ -1723,7 +1731,7 @@ export const FollowupsPage: React.FC = () => {
                 onChange={e => setSelectedPerson(e.target.value)}
               >
                 <option value="All">
-                  {selectedRole === 'sales_executive'
+                  {isJaminAdmin || selectedRole === 'sales_executive'
                     ? 'All Sales Executives'
                     : selectedRole === 'irm'
                       ? 'All IRMs'
@@ -1789,14 +1797,20 @@ export const FollowupsPage: React.FC = () => {
           {/* Right Section: Role Mode Tag & Total Count */}
           <div className="admin-followup-meta-group">
             <span
-              className={`followup-role-tag ${selectedRole === 'all'
+              className={`followup-role-tag ${isJaminAdmin
+                  ? 'tag-sales-exec'
+                  : selectedRole === 'all'
                   ? 'tag-all'
                   : selectedRole === 'sales_executive'
                     ? 'tag-sales-exec'
                     : 'tag-irm'
                 }`}
             >
-              {selectedRole === 'all' ? (
+              {isJaminAdmin ? (
+                <>
+                  <Briefcase size={13} /> Sales Executive Follow-ups
+                </>
+              ) : selectedRole === 'all' ? (
                 <>
                   <CalendarCheck size={13} /> All Follow-ups (Sales & IRM)
                 </>
@@ -2187,12 +2201,37 @@ export const FollowupsPage: React.FC = () => {
                       <Phone size={13} /> Call
                     </button>
                   )}
+                  {canBookFromFollowup && (
+                    <button
+                      className="btn btn-primary btn-sm"
+                      title="Book a plot for this lead"
+                      onClick={e => {
+                        e.stopPropagation();
+                        setBookingFollowup(f);
+                      }}
+                    >
+                      Booking
+                    </button>
+                  )}
                 </div>
               </div>
             );
           })
         )}
       </div>
+
+      {/* Booking from a follow-up: visited plots, or ask for the plot and location */}
+      <FollowupBookingDialog
+        isOpen={!!bookingFollowup}
+        onClose={() => setBookingFollowup(null)}
+        contact={bookingFollowup ? {
+          id: bookingFollowup.contactId,
+          name: bookingFollowup.contactName,
+          phone: bookingFollowup.contactPhone,
+          type: bookingFollowup.contactType,
+        } : null}
+        onProceed={handleProceedToBooking}
+      />
 
       {/* Reschedule Modal */}
       <Modal
@@ -2231,120 +2270,14 @@ export const FollowupsPage: React.FC = () => {
       </Modal>
 
       {/* Time Slot Conflict Alert Popup */}
-      <Modal
+      <SlotConflictModal
         isOpen={!!conflictModalData}
         onClose={() => setConflictModalData(null)}
-        title="Time Slot Already Booked"
-        subtitle="Schedule Spacing & Conflict Warning"
-        maxWidth={490}
-        footer={
-          <div style={{ display: 'flex', gap: 10, width: '100%' }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setConflictModalData(null)}
-              style={{ flex: 1 }}
-            >
-              Choose Another Time
-            </button>
-            {conflictModalData?.suggestedDateIso && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  if (conflictModalData.suggestedDateIso) {
-                    setNewDate(conflictModalData.suggestedDateIso.slice(0, 16));
-                  }
-                  setConflictModalData(null);
-                }}
-                style={{ flex: 1.2 }}
-              >
-                Use Suggested (+20m)
-              </button>
-            )}
-          </div>
-        }
-      >
-        <div style={{ textAlign: 'center', padding: '10px 4px' }}>
-          <div style={{
-            width: 52,
-            height: 52,
-            borderRadius: '50%',
-            background: 'rgba(239, 68, 68, 0.1)',
-            color: '#dc2626',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 26,
-            margin: '0 auto 14px'
-          }}>
-            <AlertTriangle size={28} color="#dc2626" />
-          </div>
-          <h4 style={{ margin: '0 0 8px', fontSize: '1.05rem', fontWeight: 600, color: 'var(--text-primary, #0f172a)' }}>
-            This Time Slot is Already Booked
-          </h4>
-          <p style={{ margin: '0 0 14px', color: 'var(--text-secondary, #64748b)', fontSize: '0.9rem', lineHeight: 1.5 }}>
-            You already have a scheduled follow-up near this time:
-          </p>
-          <div style={{
-            background: 'var(--bg-surface-hover, #f8fafc)',
-            border: '1px solid var(--border-base, #e2e8f0)',
-            borderRadius: 8,
-            padding: '12px 16px',
-            marginBottom: 14,
-            textAlign: 'left'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-              <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary, #64748b)' }}>Contact:</span>
-              <span style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-primary, #1e293b)' }}>
-                {conflictModalData?.contactName}
-              </span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary, #64748b)' }}>Scheduled Time:</span>
-              <span style={{ fontSize: '0.88rem', fontWeight: 600, color: '#ef4444' }}>
-                {conflictModalData?.conflictTime}
-              </span>
-            </div>
-          </div>
-
-          {/* Meaningful scheduling advice box */}
-          <div style={{
-            background: 'rgba(59, 130, 246, 0.08)',
-            border: '1px solid rgba(59, 130, 246, 0.25)',
-            borderRadius: 8,
-            padding: '12px 14px',
-            marginBottom: 14,
-            textAlign: 'left'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, color: '#2563eb', fontWeight: 600, fontSize: '0.85rem' }}>
-              <Clock size={15} />
-              Scheduling Buffer Advice
-            </div>
-            <p style={{ margin: 0, fontSize: '0.83rem', color: 'var(--text-primary, #334155)', lineHeight: 1.5 }}>
-              To avoid overlapping appointments and ensure sufficient time for each call, <strong>please schedule your follow-up at least 15–20 minutes after your existing appointment.</strong>
-            </p>
-          </div>
-
-          {conflictModalData?.suggestedTime && (
-            <div style={{
-              background: 'rgba(16, 185, 129, 0.08)',
-              border: '1px solid rgba(16, 185, 129, 0.25)',
-              borderRadius: 8,
-              padding: '10px 14px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: 4
-            }}>
-              <span style={{ fontSize: '0.82rem', color: '#059669', fontWeight: 600 }}>Suggested Next Slot:</span>
-              <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#059669' }}>
-                {conflictModalData.suggestedTime}
-              </span>
-            </div>
-          )}
-        </div>
-      </Modal>
+        conflictData={conflictModalData}
+        onUseSuggestedSlot={(suggestedIso) => {
+          setNewDate(suggestedIso.slice(0, 16));
+        }}
+      />
 
       {/* Contact Profile & Detailed Attribution Drawer */}
       {canOpenDrawer && (
@@ -2414,6 +2347,14 @@ export const FollowupsPage: React.FC = () => {
                       }}
                     >
                       <Phone size={14} /> Call Contact
+                    </button>
+                  )}
+                  {canBookFromFollowup && (
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => setBookingFollowup(drawerFollowup)}
+                    >
+                      Booking
                     </button>
                   )}
                 </div>
@@ -2633,7 +2574,8 @@ export const FollowupsPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* ── Investment Capacity ── */}
+                {/* ── Investment Capacity (not used by Jamin: plots, not investments) ── */}
+                {tenant?.slug !== 'jamin' && (
                 <div className="card lead-custom-card">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
                     <h4 className="lead-custom-title" style={{ margin: 0 }}>Investment Details</h4>
@@ -2775,9 +2717,10 @@ export const FollowupsPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* ── GHL India Ventures Custom Attributes (with Set by IRM Checkbox) ── */}
-                {!isExec && (
+                {!isExec && tenant?.slug !== 'jamin' && (
                   <div className="card lead-custom-card">
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
                       <h4 className="lead-custom-title" style={{ margin: 0 }}>

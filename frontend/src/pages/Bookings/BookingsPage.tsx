@@ -22,6 +22,8 @@ import { Modal } from '../../components/common/Modal';
 import { Drawer } from '../../components/common/Drawer';
 import { DocumentUploader } from '../../components/common/DocumentUploader';
 import { DocumentList } from '../../components/common/DocumentList';
+import { calculatePlotAmount } from '../../utils/plotUtils';
+import { PlotAmountField } from '../../components/common/PlotAmountField';
 import { jaminApiService } from '../../services/jaminApiService';
 import { getCustomers, getLeads } from '../../services/ghlApiService';
 import { storageService } from '../../services/storageService';
@@ -49,7 +51,7 @@ export const BookingsPage: React.FC = () => {
 
   // Role checking for financial actions
   const roleCode = String(user?.role?.code || user?.role?.name || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-  const canVerifyPayment = ['company_admin', 'super_admin', 'sales_manager', 'admin', 'manager'].includes(roleCode);
+  const canVerifyPayment = ['company_admin', 'super_admin', 'sales_manager', 'admin', 'manager', 'sales_executive'].includes(roleCode);
 
   // Verification Modal State
   const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
@@ -95,7 +97,7 @@ export const BookingsPage: React.FC = () => {
   const [manageCancelRefundRef, setManageCancelRefundRef] = useState('');
 
   // Form State for New Booking
-  const [buyerSourceType, setBuyerSourceType] = useState<'customer' | 'lead' | 'custom'>('customer');
+  const [buyerSourceType, setBuyerSourceType] = useState<'customer' | 'lead' | 'custom'>('lead');
   const [customersList, setCustomersList] = useState<any[]>([]);
   const [leadsList, setLeadsList] = useState<any[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
@@ -108,6 +110,8 @@ export const BookingsPage: React.FC = () => {
   const [totalPlotPrice, setTotalPlotPrice] = useState<number>();
   const [paymentMode, setPaymentMode] = useState('');
   const [paymentModeOther, setPaymentModeOther] = useState('');
+  const [paymentReference, setPaymentReference] = useState('');
+  const [bookingFormErrors, setBookingFormErrors] = useState<string[]>([]);
   const [paymentTerms, setPaymentTerms] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -247,7 +251,8 @@ export const BookingsPage: React.FC = () => {
     setSelectedPlotId(plotId);
     const chosenPlot = plots.find(p => String(p.id) === String(plotId));
     if (chosenPlot) {
-      setTotalPlotPrice(chosenPlot.price || chosenPlot.totalPrice || 0);
+      // Rate x area of the newly chosen plot (editable afterwards).
+      setTotalPlotPrice(calculatePlotAmount(chosenPlot).amount || chosenPlot.price || chosenPlot.totalPrice || 0);
       const heldPhone = (chosenPlot.heldByCustomerPhone || chosenPlot.holdPhone || '').trim();
       const heldName = (chosenPlot.heldByCustomerName || chosenPlot.holdCustomer || '').trim();
 
@@ -268,15 +273,115 @@ export const BookingsPage: React.FC = () => {
     }
   };
 
+  // ── The plot is chosen in Plot Inventory (same as scheduling a site visit) ──
+  const BOOKING_DRAFT_KEY = 'booking_form_draft';
+  const BOOKING_PICK_KEY = 'site_visit_plot_pick';
+  const BOOKING_SELECTION_KEY = 'booking_plot_selection';
+
+  const handlePickPlotFromInventory = () => {
+    if (!selectedProjectId) return;
+    try {
+      sessionStorage.setItem(
+        BOOKING_DRAFT_KEY,
+        JSON.stringify({
+          savedAt: Date.now(),
+          buyerSourceType, selectedProjectId, selectedPlotId, selectedCustomerId, selectedLeadId, customerName, customerPhone,
+          tokenAmountPaid, totalPlotPrice, paymentMode, paymentModeOther, paymentReference, paymentTerms, notes,
+        }),
+      );
+      sessionStorage.setItem(
+        BOOKING_PICK_KEY,
+        JSON.stringify({
+          savedAt: Date.now(),
+          projectId: selectedProjectId,
+          selectedPlotIds: selectedPlotId ? [selectedPlotId] : [],
+          mode: 'booking',
+          phone: customerPhone,
+          buyerCustomerId: selectedCustomerId,
+        }),
+      );
+    } catch {
+      /* storage unavailable: Plot Inventory still opens, the form just starts empty on return */
+    }
+    setIsNewBookingModalOpen(false);
+    window.dispatchEvent(new CustomEvent('nexus_navigate', { detail: 'plots' }));
+  };
+
+  // Coming back from Plot Inventory: restore the form and apply the plot that was picked.
+  const restoredBookingRef = React.useRef(false);
+  useEffect(() => {
+    if (loading || restoredBookingRef.current) return;
+    let raw: string | null = null;
+    try { raw = sessionStorage.getItem(BOOKING_DRAFT_KEY); } catch { /* ignore */ }
+    if (!raw) return;
+    restoredBookingRef.current = true;
+    try {
+      const d = JSON.parse(raw);
+      // A draft left behind (the rep wandered off from Plot Inventory) is dropped after 20 minutes instead of popping up later.
+      if (!d.savedAt || Date.now() - d.savedAt > 20 * 60 * 1000) return;
+      setBuyerSourceType('lead');
+      setSelectedProjectId(d.selectedProjectId || '');
+      setSelectedPlotId(d.selectedPlotId || '');
+      setSelectedCustomerId(d.selectedCustomerId || '');
+      setSelectedLeadId(d.selectedLeadId || '');
+      setCustomerName(d.customerName || '');
+      setCustomerPhone(d.customerPhone || '');
+      setTokenAmountPaid(d.tokenAmountPaid);
+      setTotalPlotPrice(d.totalPlotPrice);
+      setPaymentMode(d.paymentMode || '');
+      setPaymentModeOther(d.paymentModeOther || '');
+      setPaymentReference(d.paymentReference || '');
+      setPaymentTerms(d.paymentTerms || '');
+      setNotes(d.notes || '');
+
+      const sel = sessionStorage.getItem(BOOKING_SELECTION_KEY);
+      if (sel) {
+        const s = JSON.parse(sel);
+        const plotId = Array.isArray(s?.plotIds) && s.plotIds.length > 0 ? String(s.plotIds[0]) : '';
+        if (plotId) {
+          setSelectedProjectId(String(s.projectId || d.selectedProjectId || ''));
+          handlePlotSelect(plotId); // sets the plot, its price, and the buyer if the plot is held for someone
+        }
+      }
+      setIsNewBookingModalOpen(true);
+    } catch {
+      /* corrupt draft: ignore */
+    } finally {
+      try {
+        sessionStorage.removeItem(BOOKING_DRAFT_KEY);
+        sessionStorage.removeItem(BOOKING_PICK_KEY);
+        sessionStorage.removeItem(BOOKING_SELECTION_KEY);
+      } catch { /* ignore */ }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
+
   const handleCreateBooking = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerName || !customerPhone) {
-      alert('Buyer Name and Phone are required.');
+    if (!selectedPlotId) {
+      alert('Please choose the plot to book from Plot Inventory.');
       return;
     }
-
     const selectedProj = projects.find(p => String(p.id) === String(selectedProjectId));
     const selectedPlt = plots.find(p => String(p.id) === String(selectedPlotId));
+
+    // Every mandatory detail must be present before a booking can be confirmed; say exactly which are missing.
+    const effectiveMode = paymentMode === 'Other' ? paymentModeOther.trim() : paymentMode;
+    const agreement = totalPlotPrice || selectedPlt?.price || 0;
+    const missing: string[] = [];
+    if (!customerName.trim()) missing.push('Buyer name');
+    if (customerPhone.replace(/\D/g, '').length < 10) missing.push('Buyer phone (10 digits)');
+    if (!selectedProjectId) missing.push('Project');
+    if (agreement <= 0) missing.push('Total agreement value');
+    if (!tokenAmountPaid || tokenAmountPaid <= 0) missing.push('Token advance amount');
+    else if (tokenAmountPaid > agreement) missing.push('Token advance cannot exceed the agreement value');
+    if (!effectiveMode) missing.push('Payment mode');
+    else if (!/cash/i.test(effectiveMode) && !paymentReference.trim()) missing.push('Payment reference / transaction id');
+    if (missing.length > 0) {
+      setBookingFormErrors(missing);
+      return;
+    }
+    setBookingFormErrors([]);
 
     setSubmitting(true);
     try {
@@ -291,7 +396,8 @@ export const BookingsPage: React.FC = () => {
         customerPhone: customerPhone.trim(),
         totalPlotPrice: totalPlotPrice || selectedPlt?.price || 0,
         tokenAmountPaid: tokenAmountPaid || 0,
-        paymentMode: paymentMode === 'Other' ? paymentModeOther.trim() : paymentMode,
+        paymentMode: effectiveMode,
+        transactionReference: paymentReference.trim() || undefined,
         paymentTerms: paymentTerms.trim(),
         notes,
       };
@@ -329,12 +435,14 @@ export const BookingsPage: React.FC = () => {
         setTotalPlotPrice(undefined);
         setPaymentMode('');
         setPaymentModeOther('');
+        setPaymentReference('');
+        setBookingFormErrors([]);
         setPaymentTerms('');
         setNotes('');
         window.dispatchEvent(new Event('nexus_storage_updated'));
         await loadData();
       } else {
-        alert(res.message || 'Unable to create the booking. The plot may already be held or booked by another transaction.');
+        setBookingFormErrors([res.message || 'Unable to create the booking. The plot may already be held or booked by another transaction.']);
       }
     } catch (err: any) {
       console.error('Booking submission error', err);
@@ -618,30 +726,6 @@ export const BookingsPage: React.FC = () => {
     if (val >= 100000) return `₹${(val / 100000).toFixed(2)} L`;
     return `₹${val.toLocaleString('en-IN')}`;
   };
-
-  const filteredPlotsForProject = useMemo(() => {
-    if (!selectedProjectId) return [];
-    const buyerCustId = selectedCustomerId ? String(selectedCustomerId) : '';
-
-    return plots.filter(p => {
-      if (String(p.projectId) !== String(selectedProjectId)) return false;
-      // Do not expose already-booked, registered, or sold plots
-      if (p.status === 'Registered' || p.status === 'Sold' || p.status === 'Booked') return false;
-
-      // Available plots are open for booking
-      if (p.status === 'Available') return true;
-
-      // Plots on Hold: only selectable if held by this customer (primary key) or before buyer is selected
-      if (p.status === 'Hold') {
-        const heldCustId = p.heldByCustomerId ? String(p.heldByCustomerId) : '';
-        if (buyerCustId && heldCustId && buyerCustId === heldCustId) return true;
-        if (!buyerCustId && !heldCustId) return true;
-        return false;
-      }
-
-      return false;
-    });
-  }, [selectedProjectId, plots, selectedCustomerId]);
 
   const filteredBookings = useMemo(() => {
     return bookings.filter(b => {
@@ -965,6 +1049,11 @@ export const BookingsPage: React.FC = () => {
                   <div style={{ fontWeight: 800, fontSize: '15px', color: '#0f172a' }}>
                     {formatCurrency(selectedBooking.contractValue ?? selectedBooking.totalPlotPrice)}
                   </div>
+                  {selectedBooking.basePrice > 0 && Math.round(selectedBooking.basePrice) !== Math.round(selectedBooking.totalPlotPrice ?? 0) && (
+                    <div style={{ fontSize: '11px', color: '#b45309' }}>
+                      Calculated {formatCurrency(selectedBooking.basePrice)} · edited
+                    </div>
+                  )}
                 </div>
                 <div>
                   <span style={{ fontSize: '11px', color: '#059669' }}>Verified Receipts</span>
@@ -1416,66 +1505,6 @@ export const BookingsPage: React.FC = () => {
         subtitle=""
       >
         <form onSubmit={handleCreateBooking} className="booking-form">
-          {/* Buyer selection tabs: Customer, Lead, Custom */}
-          <div className="form-group">
-            <label className="form-label">Link Buyer To</label>
-            <div className="booking-source-tabs">
-              <button
-                type="button"
-                className={`booking-source-tab ${buyerSourceType === 'customer' ? 'active' : ''}`}
-                onClick={() => handleBuyerSourceChange('customer')}
-              >
-                Customer
-              </button>
-              <button
-                type="button"
-                className={`booking-source-tab ${buyerSourceType === 'lead' ? 'active' : ''}`}
-                onClick={() => handleBuyerSourceChange('lead')}
-              >
-                Lead
-              </button>
-              <button
-                type="button"
-                className={`booking-source-tab ${buyerSourceType === 'custom' ? 'active' : ''}`}
-                onClick={() => handleBuyerSourceChange('custom')}
-              >
-                Custom
-              </button>
-            </div>
-          </div>
-
-          {buyerSourceType === 'customer' && (
-            <>
-              <div className="form-group">
-                <label className="form-label">Select Customer *</label>
-                <select
-                  className="form-select"
-                  value={selectedCustomerId}
-                  onChange={e => handleCustomerSelect(e.target.value)}
-                >
-                  <option value="">-- Choose Existing Customer --</option>
-                  {effectiveCustomersList.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} {c.phone ? `(${c.phone})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {customerName && (
-                <div className="booking-form-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-                  <div className="form-group">
-                    <label className="form-label">Customer Name</label>
-                    <input type="text" className="form-input" value={customerName} readOnly />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Customer Phone</label>
-                    <input type="text" className="form-input" value={customerPhone} readOnly />
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
           {buyerSourceType === 'lead' && (
             <>
               <div className="form-group">
@@ -1508,32 +1537,6 @@ export const BookingsPage: React.FC = () => {
             </>
           )}
 
-          {buyerSourceType === 'custom' && (
-            <div className="booking-form-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-              <div className="form-group">
-                <label className="form-label">Buyer Full Name *</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  required
-                  value={customerName}
-                  onChange={e => setCustomerName(e.target.value)}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Buyer Phone *</label>
-                <input
-                  type="tel"
-                  className="form-input"
-                  required
-                  value={customerPhone}
-                  onChange={e => setCustomerPhone(e.target.value)}
-                />
-              </div>
-            </div>
-          )}
-
           {/* Project & Plot selection placed under the Buyer/Customer section */}
           <div className="booking-form-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginTop: '14px' }}>
             <div className="form-group">
@@ -1554,27 +1557,53 @@ export const BookingsPage: React.FC = () => {
             </div>
 
             <div className="form-group">
-              <label className="form-label">Plot Number *</label>
-              <select
-                className="form-select"
-                required
-                value={selectedPlotId}
-                onChange={e => handlePlotSelect(e.target.value)}
-                disabled={!selectedProjectId}
-              >
-                <option value="">{selectedProjectId ? '-- Select Available/Held Plot --' : '-- First Select Project --'}</option>
-                {filteredPlotsForProject.map(p => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.plotNumber} - {p.areaSqFt || p.sizeSqft} sq.ft ({p.status}) - ₹{(p.price / 100000).toFixed(2)}L
-                  </option>
-                ))}
-              </select>
+              <label className="form-label">Plot *</label>
+              {(() => {
+                const chosen = selectedPlotId ? plots.find((p: any) => String(p.id) === String(selectedPlotId)) : null;
+                return chosen ? (
+                  <div
+                    style={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                      padding: '8px 12px', border: '1px solid var(--border-base, #e2e8f0)', borderRadius: 8,
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                        {chosen.plotNumber} <StatusChip status={chosen.status} size="sm" />
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                        {[chosen.facing && `${chosen.facing} facing`, (chosen.areaSqFt || chosen.sizeSqft) && `${chosen.areaSqFt || chosen.sizeSqft} sq ft`,
+                          chosen.price ? `₹${Number(chosen.price).toLocaleString('en-IN')}` : null].filter(Boolean).join(' · ')}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={handlePickPlotFromInventory}>Change</button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSelectedPlotId(''); setTotalPlotPrice(undefined); }}>Clear</button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ width: '100%', justifyContent: 'center' }}
+                    onClick={handlePickPlotFromInventory}
+                    disabled={!selectedProjectId}
+                  >
+                    Choose plot from Plot Inventory →
+                  </button>
+                );
+              })()}
+              <p style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>
+                {selectedProjectId
+                  ? 'Opens Plot Inventory so you can filter by facing, size and price and pick the plot to book.'
+                  : 'Select a project first.'}
+              </p>
             </div>
           </div>
 
           <div className="booking-form-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
             <div className="form-group">
-              <label className="form-label">Token Advance (₹)</label>
+              <label className="form-label">Token Advance (₹) *</label>
               <input
                 type="number"
                 className="form-input"
@@ -1584,23 +1613,17 @@ export const BookingsPage: React.FC = () => {
                 placeholder="e.g. 100000"
               />
             </div>
-            <div className="form-group">
-              <label htmlFor="booking-total-amount" className="form-label">Total Agreement Value (₹) *</label>
-              <input
-                id="booking-total-amount"
-                name="totalAmount"
-                type="number"
-                className="form-input"
-                required
-                min={0}
-                value={totalPlotPrice ?? ''}
-                onChange={e => setTotalPlotPrice(e.target.value ? Number(e.target.value) : undefined)}
-              />
-            </div>
           </div>
 
+          <PlotAmountField
+            plot={plots.find(p => String(p.id) === String(selectedPlotId))}
+            value={totalPlotPrice}
+            onChange={setTotalPlotPrice}
+            id="booking-total-amount"
+          />
+
           <div className="form-group">
-            <label htmlFor="booking-payment-mode" className="form-label">Payment Mode</label>
+            <label htmlFor="booking-payment-mode" className="form-label">Payment Mode *</label>
             <select
               id="booking-payment-mode"
               name="paymentMode"
@@ -1625,6 +1648,28 @@ export const BookingsPage: React.FC = () => {
               />
             )}
           </div>
+
+          {paymentMode && !/cash/i.test(paymentMode === 'Other' ? paymentModeOther : paymentMode) && (
+            <div className="form-group">
+              <label htmlFor="booking-payment-reference" className="form-label">Payment Reference / Transaction ID *</label>
+              <input
+                id="booking-payment-reference"
+                className="form-input"
+                value={paymentReference}
+                onChange={e => setPaymentReference(e.target.value)}
+                placeholder="UTR / cheque number / UPI reference"
+              />
+            </div>
+          )}
+
+          {bookingFormErrors.length > 0 && (
+            <div role="alert" style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.35)', color: '#b91c1c', fontSize: 13 }}>
+              <strong>The booking cannot be confirmed yet.</strong> Please complete:
+              <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                {bookingFormErrors.map(e => <li key={e}>{e}</li>)}
+              </ul>
+            </div>
+          )}
 
           <div className="form-group">
             <label htmlFor="booking-payment-terms" className="form-label">Payment Terms & Milestones</label>

@@ -33,6 +33,14 @@ public class JaminSiteVisitsController : JaminTenantControllerBase
     }
 
     /// <summary>
+    /// Open visits per plot, so Plot Inventory can warn that a plot is already planned for another customer.
+    /// </summary>
+    [HttpGet("plot-usage")]
+    [Authorize]
+    public async Task<IActionResult> GetPlotUsage([FromQuery] int? projectId, CancellationToken ct)
+        => Ok(await _siteVisitService.GetPlotUsageAsync(projectId, ct));
+
+    /// <summary>
     /// Schedules a new site visit directly from the CRM.
     /// </summary>
     [HttpPost]
@@ -47,10 +55,22 @@ public class JaminSiteVisitsController : JaminTenantControllerBase
         var result = await _siteVisitService.ScheduleSiteVisitAsync(dto, ct);
         if (!result.Success)
         {
+            // The customer already has an open visit: 409, carrying that visit when the caller may edit it.
+            if (result.Errors?.Contains(backend.Services.Implementations.Jamin.JaminSiteVisitService.DuplicateOpenVisitCode) == true)
+                return Conflict(result);
             return BadRequest(result);
         }
 
         return Ok(result);
+    }
+
+    /// <summary>The visit's timeline: who assigned / reassigned it, status changes and who attended.</summary>
+    [HttpGet("{id:int}/history")]
+    [Authorize]
+    public async Task<IActionResult> GetHistory(int id, CancellationToken ct)
+    {
+        var result = await _siteVisitService.GetSiteVisitHistoryAsync(id, ct);
+        return result.Success ? Ok(result) : NotFound(result);
     }
 
     /// <summary>

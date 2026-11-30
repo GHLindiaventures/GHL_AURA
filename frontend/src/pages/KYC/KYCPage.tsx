@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useId } from 'react';
 import {
   FileCheck,
   Phone,
@@ -37,7 +37,7 @@ import {
 import { EXTERNAL_VERIFICATION_LINKS } from '../../constants/externalLinks';
 import { SendKycLinkModal } from './components/SendKycLinkModal';
 import { KycStatusBadge } from './components/KycStatusBadge';
-import { getCustomerKycStatus, normalizeLegacyKycStatus, KycChecklist, CustomerKycStatus } from '../../services/kycService';
+import { normalizeLegacyKycStatus, KycChecklist, CustomerKycStatus } from '../../services/kycService';
 import { KycRowActionsMenu } from './components/KycRowActionsMenu';
 import { KycReviewDrawer } from './components/KycReviewDrawer';
 import { KycVerifyModal } from './components/KycVerifyModal';
@@ -58,15 +58,57 @@ import {
 import { DataTable, Column, RowAction } from '../../components/common/DataTable';
 import { FilterBar } from '../../components/common/FilterBar';
 import { Modal } from '../../components/common/Modal';
+import { ErrorAlertBanner } from '../../components/common/ErrorAlertBanner';
 import { getAuthHeaders } from '../../utils/authHeaders';
 import { apiUrl } from '../../utils/apiUrl';
 import { saveKycLocal } from '../../utils/kycStorage';
 import {
   SharedKycFormData,
   NomineeItem,
-  validateKycStep,
   sanitizeDobString,
 } from '../../utils/kycValidators';
+import {
+  formatKycCurrency,
+  getDealDaysInStage,
+  findMatchingLeadAndCustomer,
+  buildKycRecordMap,
+  copyPanAndOpenPortal,
+  buildAssistedKycPayload,
+  formatBytes,
+  getGhlId,
+  getJoinedDate,
+  calculateProfileCompletion,
+  validateKycStepWithDocs,
+  resolveCustomerKycStatus as resolveCustomerKycStatusHelper,
+  getResolvedLocation as getResolvedLocationHelper,
+  getCustomerFilledCapacity as getCustomerFilledCapacityHelper,
+  getIrmInvestmentHorizon as getIrmInvestmentHorizonHelper,
+  buildOriginalKycAgentOptions,
+  filterOriginalKycDeals,
+  countKpiMetrics,
+  filterDealsByKpi,
+  enrichDealWithContact,
+  findBackendKyc,
+  resolveCustomerInvestmentAmount,
+  buildMergedProfileData,
+  resolveDocUploadEntity as resolveDocUploadEntityHelper,
+  buildKycDraftMetadata,
+  BLANK_KYC_FORM,
+  determineKycCorrectionStep,
+  resolveKycResumeStep,
+  buildInitialKycFormData,
+  buildAssistedSubmissionMetadata,
+  collectKycDocsForStorage,
+} from './helpers/kycHelpers';
+import {
+  KycToast,
+  KycDossierModal,
+  NotSpecifiedBadge,
+  SpecifiedValueBadge,
+  PreferredAssetBadge,
+  KycStatusPill,
+} from '../../components/kyc';
+import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 import './KYCPage.css';
 
 // ── Types for GHL IRM 5-Step Flow ──────────────────────────────────────────────
@@ -93,56 +135,7 @@ export interface KYCFormData extends SharedKycFormData {
   photoUrl?: string;
 }
 
-const BLANK_KYC_FORM: KYCFormData = {
-  investorName: '',
-  phone: '+91 ',
-  email: '',
-  gender: 'Male',
-  investorType: 'Individual / Retail HNW',
-  residentType: 'Resident Indian (RI)',
-  occupation: '',
-
-  panNumber: '',
-  nameAsPerPan: '',
-  aadhaarNumber: '',
-  fatherName: '',
-  dob: '',
-  address: '',
-  courierAddress: '',
-  country: 'India',
-  state: '',
-  city: '',
-  pincode: '',
-  aadhaarDoc: null,
-  panDoc: null,
-  photoDoc: null,
-
-  accountType: 'Savings Account',
-  accountNumber: '',
-  ifscCode: '',
-  swiftCode: '',
-  accountHolderName: '',
-  bankName: '',
-  branchName: '',
-  bankProofDoc: null,
-
-  hasNoDemat: false,
-  dematAccountNumber: '',
-  dematDepository: 'CDSL',
-  dematDpId: '',
-  dematClientId: '',
-  dematDoc: null,
-
-  hasNominee: false,
-  nominees: [],
-};
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+// formatBytes imported from helpers
 
 // ── File Upload Helper Card ───────────────────────────────────────────────────
 interface KYCUploadProps {
@@ -163,6 +156,7 @@ const KYCUploadCard: React.FC<KYCUploadProps> = ({
   onRemove,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const uploadInputId = useId();
 
   const handleFile = (file: File) => {
     if (file.size > MAX_KYC_UPLOAD_BYTES) {
@@ -180,7 +174,7 @@ const KYCUploadCard: React.FC<KYCUploadProps> = ({
 
   return (
     <div className="form-group" style={{ marginBottom: 12 }}>
-      <label className="form-label" htmlFor={`kyc-upload-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <label className="form-label" htmlFor={uploadInputId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <span>{label} {required && <span style={{ color: '#ef4444' }}>*</span>}</span>
         {doc && (
           doc.url || pendingDocFiles.has(doc) ? (
@@ -210,47 +204,40 @@ const KYCUploadCard: React.FC<KYCUploadProps> = ({
           </button>
         </div>
       ) : (
-        <div>
-          <div
-            className={`kyc-upload-dropzone ${error ? 'has-error' : ''}`}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                inputRef.current?.click();
-              }
-            }}
-            onClick={() => inputRef.current?.click()}
-            onDragOver={e => e.preventDefault()}
-            onDrop={e => {
-              e.preventDefault();
-              const f = e.dataTransfer.files?.[0];
-              if (f) handleFile(f);
-            }}
-          >
-            <Upload size={22} color="var(--primary-600)" />
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}>
-              Click to upload or drag & drop
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              PDF, JPG, PNG up to 10 MB
-            </div>
-          </div>
-          <input
-            ref={inputRef}
-            id={`kyc-upload-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-            type="file"
-            accept=".pdf,.jpg,.jpeg,.png"
-            style={{ display: 'none' }}
-            onChange={e => {
-              const f = e.target.files?.[0];
-              if (f) handleFile(f);
-              if (inputRef.current) inputRef.current.value = '';
-            }}
-          />
-        </div>
+        <button
+          type="button"
+          className={`kyc-upload-dropzone ${error ? 'has-error' : ''}`}
+          style={{ width: '100%', font: 'inherit', color: 'inherit' }}
+          onClick={() => inputRef.current?.click()}
+          onDragOver={e => e.preventDefault()}
+          onDrop={e => {
+            e.preventDefault();
+            const f = e.dataTransfer.files?.[0];
+            if (f) handleFile(f);
+          }}
+        >
+          <Upload size={22} color="var(--primary-600)" />
+          <span style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}>
+            Click to upload or drag & drop
+          </span>
+          <span style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)' }}>
+            PDF, JPG, PNG up to 10 MB
+          </span>
+        </button>
       )}
+
+      <input
+        ref={inputRef}
+        id={uploadInputId}
+        type="file"
+        accept=".pdf,.jpg,.jpeg,.png"
+        style={{ display: 'none' }}
+        onChange={e => {
+          const f = e.target.files?.[0];
+          if (f) handleFile(f);
+          if (inputRef.current) inputRef.current.value = '';
+        }}
+      />
 
       {error && <div className="kyc-field-error">{error}</div>}
       
@@ -270,17 +257,7 @@ const resolvePreferredAssetClass = (deal: Deal, leadsList: Lead[] = [], customer
   }
 
   const fDigits = (deal.phone || '').replace(/\D/g, '').slice(-10);
-
-  const matchingLead = leadsList.find(l => {
-    if (deal.customerId && (l.id === deal.customerId || String(l.id) === String(deal.customerId))) return true;
-    const lDigits = (l.phone || '').replace(/\D/g, '').slice(-10);
-    return Boolean(lDigits && fDigits && lDigits === fDigits);
-  });
-  const matchingCustomer = customersList.find(c => {
-    if (deal.customerId && (c.id === deal.customerId || String(c.id) === String(deal.customerId))) return true;
-    const cDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
-    return Boolean(cDigits && fDigits && cDigits === fDigits);
-  });
+  const { matchingLead, matchingCustomer } = findMatchingLeadAndCustomer(deal, leadsList, customersList);
 
   const isConfirmedFlag = (val: any) =>
     val === true || val === 'true' || val === 'True' || val === 1 || val === '1';
@@ -324,61 +301,6 @@ const resolvePreferredAssetClass = (deal: Deal, leadsList: Lead[] = [], customer
   return '—';
 };
 
-const formatKycCurrency = (val: number) => {
-  if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
-  if (val >= 100000) return `₹${(val / 100000).toFixed(1)} L`;
-  return `₹${val.toLocaleString('en-IN')}`;
-};
-
-const resolveCustomerInvestmentAmount = (
-  deal: Deal,
-  leadsList: Lead[] = [],
-  customersList: Customer[] = []
-): string => {
-  const fDigits = (deal.phone || '').replace(/\D/g, '').slice(-10);
-  const matchingLead = leadsList.find(l => {
-    if (deal.customerId && (l.id === deal.customerId || String(l.id) === String(deal.customerId))) return true;
-    const lDigits = (l.phone || '').replace(/\D/g, '').slice(-10);
-    return Boolean(lDigits && fDigits && lDigits === fDigits);
-  });
-  const matchingCustomer = customersList.find(c => {
-    if (deal.customerId && (c.id === deal.customerId || String(c.id) === String(deal.customerId))) return true;
-    const cDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
-    return Boolean(cDigits && fDigits && cDigits === fDigits);
-  });
-  const val =
-    deal.value ||
-    (deal as any).customFields?.investmentAmount ||
-    matchingLead?.customFields?.investmentAmount ||
-    matchingCustomer?.customFields?.investmentAmount;
-  const num = Number(val);
-  return num && num > 0 ? formatKycCurrency(num) : '—';
-};
-
-const isToastError = (msg: string | null | undefined): boolean => {
-  if (!msg) return false;
-  const lower = msg.toLowerCase();
-  return (
-    lower.includes('failed') ||
-    lower.includes('error') ||
-    lower.includes('denied') ||
-    lower.includes('missing') ||
-    lower.includes('invalid') ||
-    lower.includes('cannot') ||
-    lower.includes('could not') ||
-    lower.includes('rejected') ||
-    lower.includes('wrong') ||
-    lower.includes('⚠️') ||
-    lower.includes('❌') ||
-    lower.includes('unauthorized') ||
-    lower.includes('forbidden') ||
-    lower.includes('please select') ||
-    lower.includes('please enter') ||
-    lower.includes('please provide') ||
-    lower.includes('please re-attach') ||
-    lower.startsWith('no matching')
-  );
-};
 
 // ==============================================================================
 // GHL INDIA VENTURES -> IRM KYC EXPERIENCE
@@ -426,10 +348,6 @@ const GhlIrmKycView: React.FC = () => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [verifyModalDeal, setVerifyModalDeal] = useState<Deal | null>(null);
 
-  // Quick Section Edit State (Personal Details / Address & Identity)
-  const [editingSection, setEditingSection] = useState<'personal' | 'address' | null>(null);
-  const [sectionFormData, setSectionFormData] = useState<Record<string, any>>({});
-
   // Dossier modal for table preview
   const [selectedDealForDetail, setSelectedDealForDetail] = useState<Deal | null>(null);
 
@@ -447,106 +365,6 @@ const GhlIrmKycView: React.FC = () => {
   const todayDateString = useMemo(() => new Date().toISOString().split('T')[0], []);
   const [validationErrorSummary, setValidationErrorSummary] = useState<string | null>(null);
 
-  const enrichDealWithContact = (d: Deal, leadsList: Lead[], customersList: Customer[]): Deal => {
-    // If the API already populated all three contact fields, nothing to do
-    if (d.phone && d.email && d.location) return d;
-
-    // Prefer ID-based match; fall back to normalised-phone match; then name match
-    const custIdStr = d.customerId ? String(d.customerId) : null;
-    const dealPhoneDigits = (d.phone || '').replace(/\D/g, '').slice(-10);
-    const dealNameLower = (d.customerName || '').trim().toLowerCase();
-
-    const matchCust = customersList.find(c => {
-      if (custIdStr && String(c.id) === custIdStr) return true;
-      const cDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
-      if (cDigits && dealPhoneDigits && cDigits === dealPhoneDigits) return true;
-      if (dealNameLower && c.name && c.name.trim().toLowerCase() === dealNameLower) return true;
-      return false;
-    });
-
-    const matchLead = !matchCust ? leadsList.find(l => {
-      if (custIdStr && String(l.id) === custIdStr) return true;
-      const lDigits = (l.phone || '').replace(/\D/g, '').slice(-10);
-      if (lDigits && dealPhoneDigits && lDigits === dealPhoneDigits) return true;
-      if (dealNameLower && l.name && l.name.trim().toLowerCase() === dealNameLower) return true;
-      return false;
-    }) : null;
-
-    return {
-      ...d,
-      phone: d.phone || matchCust?.phone || matchLead?.phone || '',
-      email: d.email || matchCust?.email || matchLead?.email || '',
-      location: d.location || matchCust?.location || matchLead?.location || '',
-    };
-  };
-
-  const findBackendKyc = (
-    deal: Deal | null | undefined,
-    dbKycsMap: Record<string, any>,
-    companyId?: string | number
-  ): any => {
-    if (!deal) return null;
-    const allKycs: any[] = Array.from(new Set(Object.values(dbKycsMap || {})));
-    const compIdStr = companyId ? String(companyId) : deal.companyId ? String(deal.companyId) : '';
-
-    // 1. Stable direct KYC record ID
-    const directKycId = (deal as any).kycId || (deal as any).kycRecordId;
-    if (directKycId) {
-      const byId = dbKycsMap[`id_${directKycId}`] || allKycs.find(k => k && k.id === Number(directKycId));
-      if (byId) return byId;
-    }
-
-    // 2. Stable Investor ID (deal.customerId / deal.investorId) and company scope
-    const investorIdNum = deal.customerId ? Number(deal.customerId) : (deal as any).investorId ? Number((deal as any).investorId) : 0;
-    if (investorIdNum > 0) {
-      if (compIdStr) {
-        const scopedMatch = allKycs.find(
-          k => k && k.investorId === investorIdNum && (!k.companyId || String(k.companyId) === compIdStr)
-        );
-        if (scopedMatch) return scopedMatch;
-      }
-      const invMatch = dbKycsMap[`inv_${investorIdNum}`] || allKycs.find(k => k && k.investorId === investorIdNum);
-      if (invMatch) return invMatch;
-    }
-
-    // 3. Stable Deal ID match if tracked on KYC record
-    if (deal.id) {
-      const dealMatch = allKycs.find(k => k && (k as any).dealId && String((k as any).dealId) === String(deal.id));
-      if (dealMatch) return dealMatch;
-    }
-
-    // 4. Fallback to phone match (sanitized 10 digits)
-    const phoneDigits = (deal.phone || '').replace(/\D/g, '').slice(-10);
-    if (phoneDigits) {
-      const phoneMatch = allKycs.find(
-        k => k && (k.phone || '').replace(/\D/g, '').slice(-10) === phoneDigits &&
-          (!compIdStr || !k.companyId || String(k.companyId) === compIdStr)
-      );
-      if (phoneMatch) return phoneMatch;
-    }
-
-    // 5. Fallback to email match
-    const email = (deal.email || '').toLowerCase().trim();
-    if (email) {
-      const emailMatch = allKycs.find(
-        k => k && (k.email || '').toLowerCase().trim() === email &&
-          (!compIdStr || !k.companyId || String(k.companyId) === compIdStr)
-      );
-      if (emailMatch) return emailMatch;
-    }
-
-    // 6. Fallback to customer name match
-    const custName = (deal.customerName || '').toLowerCase().trim();
-    if (custName && custName.length > 2) {
-      const nameMatch = allKycs.find(
-        k => k && (k.investorName || '').toLowerCase().trim() === custName &&
-          (!compIdStr || !k.companyId || String(k.companyId) === compIdStr)
-      );
-      if (nameMatch) return nameMatch;
-    }
-
-    return null;
-  };
 
   const refreshDbKycs = async () => {
     try {
@@ -562,23 +380,7 @@ const GhlIrmKycView: React.FC = () => {
       if (json?.success && Array.isArray(json.data)) {
         setKycSyncWarning(null);
         setIsLiveKycLoaded(true);
-        const map: Record<string, any> = {};
-        json.data.forEach((k: any) => {
-          if (!k) return;
-          if (k.id) map[`id_${k.id}`] = k;
-          if (k.investorId) map[`inv_${k.investorId}`] = k;
-          if (k.email) {
-            map[`email_${k.email.toLowerCase().trim()}`] = k;
-            map[k.email.toLowerCase().trim()] = k;
-          }
-          if (k.phone) {
-            const p10 = (k.phone || '').replace(/\D/g, '').slice(-10);
-            if (p10) map[`phone_${p10}`] = k;
-          }
-          if (k.companyId && k.investorId) {
-            map[`comp_${k.companyId}_inv_${k.investorId}`] = k;
-          }
-        });
+        const map = buildKycRecordMap(json.data);
         setDbKycs(map);
       }
     } catch {
@@ -588,76 +390,7 @@ const GhlIrmKycView: React.FC = () => {
   };
 
   const resolveCustomerKycStatus = (deal: Deal): CustomerKycStatus => {
-    // 1. IRM has explicitly set kycStatus on the deal
-    if (deal.kycStatus === 'Verified') return 'Verified';
-    if (deal.kycStatus === 'Wrong') return 'Needs Correction';
-
-    // 1.5 Check if Assisted KYC was submitted for this deal locally
-    const assistedKey = `nexus_kyc_assisted_${deal.id}`;
-    const assistedRaw = localStorage.getItem(assistedKey);
-    if (assistedRaw) {
-      try {
-        const parsed = JSON.parse(assistedRaw);
-        if (parsed.status === 'Assisted KYC – Submitted for Verification') {
-          return 'Assisted KYC – Submitted for Verification';
-        }
-      } catch {}
-    }
-    if ((deal as any).customerKycStatus === 'Assisted KYC – Submitted for Verification') {
-      return 'Assisted KYC – Submitted for Verification';
-    }
-
-    // 2. Check DB KYC record by stable IDs and scope first
-    const rec = findBackendKyc(deal, dbKycs, tenant?.id);
-
-    if (rec) {
-      const recStatus = (rec.status || '').toLowerCase();
-      if (recStatus === 'approved') return 'Verified';
-      if (recStatus === 'reuploadrequested') return 'Needs Correction';
-      if (recStatus === 'rejected') return 'Rejected';
-
-      // Confirmed backend submission awaiting verification
-      if (rec.submittedAt || recStatus === 'pendingreview') {
-        if (rec.isAssisted) {
-          return 'Assisted KYC – Submitted for Verification';
-        }
-        return 'Submitted';
-      }
-
-      if (recStatus === 'draft') {
-        if (rec.isAssisted) return 'Assisted Draft';
-        if (rec.kycLinkSent) return 'Link Sent';
-        return 'Pending';
-      }
-      if (recStatus === 'linksent') return 'Link Sent';
-    }
-
-    // 2.5 Check if there is an active Assisted KYC Draft
-    const draftKey = `nexus_kyc_draft_${deal.id}`;
-    const draftRaw = localStorage.getItem(draftKey);
-    if (draftRaw) {
-      try {
-        const parsed = JSON.parse(draftRaw);
-        if (parsed && (parsed.isAssisted || parsed.step)) {
-          return 'Assisted Draft';
-        }
-      } catch {}
-    }
-    if ((deal as any).customerKycStatus === 'Assisted Draft') {
-      return 'Assisted Draft';
-    }
-    if (rec && (rec.status || '').toLowerCase() === 'draft' && !rec.kycLinkSent && rec.isAssisted) {
-      return 'Assisted Draft';
-    }
-
-    // 3. IRM clicked "Send Link" in this session but DB hasn't refreshed yet
-    if (rec?.kycLinkSent || sentDealIds[deal.id]) return 'Link Sent';
-
-    // 4. Legacy deal property / mock KYC status
-    const existing = (deal as any).customerKycStatus;
-    if (existing) return existing as CustomerKycStatus;
-
-    return getCustomerKycStatus(deal.id, undefined);
+    return resolveCustomerKycStatusHelper(deal, { dbKycs, tenantId: tenant?.id, sentDealIds });
   };
 
   const loadData = async () => {
@@ -704,23 +437,7 @@ const GhlIrmKycView: React.FC = () => {
       } else if (kycResponse?.json?.success && Array.isArray(kycResponse.json.data)) {
         setKycSyncWarning(null);
         setIsLiveKycLoaded(true);
-        const map: Record<string, any> = {};
-        kycResponse.json.data.forEach((k: any) => {
-          if (!k) return;
-          if (k.id) map[`id_${k.id}`] = k;
-          if (k.investorId) map[`inv_${k.investorId}`] = k;
-          if (k.email) {
-            map[`email_${k.email.toLowerCase().trim()}`] = k;
-            map[k.email.toLowerCase().trim()] = k;
-          }
-          if (k.phone) {
-            const p10 = (k.phone || '').replace(/\D/g, '').slice(-10);
-            if (p10) map[`phone_${p10}`] = k;
-          }
-          if (k.companyId && k.investorId) {
-            map[`comp_${k.companyId}_inv_${k.investorId}`] = k;
-          }
-        });
+        const map = buildKycRecordMap(kycResponse.json.data);
         setDbKycs(map);
       }
 
@@ -754,6 +471,9 @@ const GhlIrmKycView: React.FC = () => {
         }
       }
       setDeals(dedupedDeals);
+      const uid = user?.id ? String(user.id) : (user?.email ? user.email.toLowerCase().trim() : '');
+      const tenantId = tenant?.id || tenant?.slug || 'ghl';
+      markRouteSeen(tenantId, uid, 'kyc', dedupedDeals, (d: any) => String(d.id || d.dealId || d.customerId));
       setLeads(leadsList);
       setCustomers(customersList);
     } catch {
@@ -767,46 +487,9 @@ const GhlIrmKycView: React.FC = () => {
     }
   };
 
-  const getResolvedLocation = (deal: Deal) => {
-    if (deal.location && deal.location !== '—') return deal.location;
-    const fDigits = (deal.phone || '').replace(/\D/g, '').slice(-10);
-    const matchingLead = leads.find(l => {
-      if (deal.customerId && l.id === deal.customerId) return true;
-      const lDigits = (l.phone || '').replace(/\D/g, '').slice(-10);
-      return Boolean(lDigits && fDigits && lDigits === fDigits);
-    });
-    const matchingCustomer = customers.find(c => {
-      if (deal.customerId && c.id === deal.customerId) return true;
-      const cDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
-      return Boolean(cDigits && fDigits && cDigits === fDigits);
-    });
-    return matchingLead?.location || matchingCustomer?.location || '—';
-  };
+  const getResolvedLocation = (deal: Deal) => getResolvedLocationHelper(deal, leads, customers);
 
-  const getCustomerFilledCapacity = (deal: Deal) => {
-    const fDigits = (deal.phone || '').replace(/\D/g, '').slice(-10);
-    const matchingLead = leads.find(l => {
-      if (deal.customerId && l.id === deal.customerId) return true;
-      const lDigits = (l.phone || '').replace(/\D/g, '').slice(-10);
-      return Boolean(lDigits && fDigits && lDigits === fDigits);
-    });
-    const matchingCustomer = customers.find(c => {
-      if (deal.customerId && c.id === deal.customerId) return true;
-      const cDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
-      return Boolean(cDigits && fDigits && cDigits === fDigits);
-    });
-
-    // Only use explicitly provided values — never fall back to deal.value
-    return (
-      matchingLead?.customFields?.investmentCapacity ||
-      matchingLead?.customFields?.capacityRange ||
-      matchingLead?.customFields?.investmentRange ||
-      (matchingLead as any)?.investmentRange ||
-      matchingCustomer?.customFields?.investmentCapacity ||
-      (deal.investmentRange && deal.investmentRange.trim() ? deal.investmentRange : null) ||
-      '—'
-    );
-  };
+  const getCustomerFilledCapacity = (deal: Deal) => getCustomerFilledCapacityHelper(deal, leads, customers);
 
   const getIrmPreferredAssetClass = (deal: Deal) => {
     return resolvePreferredAssetClass(deal, leads, customers);
@@ -816,35 +499,7 @@ const GhlIrmKycView: React.FC = () => {
     return resolveCustomerInvestmentAmount(deal, leads, customers);
   };
 
-  const getIrmInvestmentHorizon = (deal: Deal) => {
-    const fDigits = (deal.phone || '').replace(/\D/g, '').slice(-10);
-    const matchingLead = leads.find(l => {
-      if (deal.customerId && (l.id === deal.customerId || String(l.id) === String(deal.customerId))) return true;
-      const lDigits = (l.phone || '').replace(/\D/g, '').slice(-10);
-      return Boolean(lDigits && fDigits && lDigits === fDigits);
-    });
-    const matchingCustomer = customers.find(c => {
-      if (deal.customerId && (c.id === deal.customerId || String(c.id) === String(deal.customerId))) return true;
-      const cDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
-      return Boolean(cDigits && fDigits && cDigits === fDigits);
-    });
-    let savedLocal: any = null;
-    try {
-      const raw =
-        (deal.customerId ? localStorage.getItem(`nexus_irm_pref_${deal.customerId}`) : null) ||
-        (fDigits ? localStorage.getItem(`nexus_irm_pref_${fDigits}`) : null) ||
-        localStorage.getItem(`nexus_irm_pref_${deal.id}`);
-      if (raw) savedLocal = JSON.parse(raw);
-    } catch { }
-    return (
-      matchingLead?.customFields?.horizon ||
-      matchingLead?.customFields?.investmentHorizon ||
-      matchingCustomer?.customFields?.horizon ||
-      matchingCustomer?.customFields?.investmentHorizon ||
-      savedLocal?.horizon ||
-      '—'
-    );
-  };
+  const getIrmInvestmentHorizon = (deal: Deal) => getIrmInvestmentHorizonHelper(deal, leads, customers);
 
   const getDynamicKycStatus = (deal: Deal): 'completed' | 'continue' | 'pending' => {
     // Only manual IRM action setting deal.kycStatus === 'Verified' (or legacy Completed with recorded verifiedBy) counts as completed
@@ -901,173 +556,14 @@ const GhlIrmKycView: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const _getDaysInStage = (deal: Deal) => {
-    const timestamp = deal.stageEnteredAt || deal.createdAt;
-    if (!timestamp) return 0;
-    const time = new Date(timestamp).getTime();
-    if (Number.isNaN(time)) return 0;
-    const diffMs = new Date().getTime() - time;
-    const days = Math.trunc(diffMs / (1000 * 60 * 60 * 24));
-    return Math.max(0, days);
-  };
+  const _getDaysInStage = (deal: Deal) => getDealDaysInStage(deal);
+  const formatCurrency = (val: number) => formatKycCurrency(val);
 
-  const formatCurrency = (val: number) => {
-    if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
-    if (val >= 100000) return `₹${(val / 100000).toFixed(1)} L`;
-    return `₹${val.toLocaleString('en-IN')}`;
-  };
-
-  const getGhlId = (deal: Deal) => {
-    const digits = (deal.id || '').replace(/\D/g, '');
-    if (digits.length >= 6) return `GHL${digits.slice(-6)}`;
-    let hash = 0;
-    for (let i = 0; i < deal.id.length; i++) {
-      hash = (hash << 5) - hash + deal.id.charCodeAt(i);
-      hash = Math.trunc(hash); // djb2 hash: keep accumulator as integer
-    }
-    const clean = Math.abs(hash).toString().padEnd(6, '7').slice(0, 6);
-    return `GHL${clean}`;
-  };
-
-  const getJoinedDate = (deal: Deal) => {
-    const d = deal.createdAt ? new Date(deal.createdAt) : new Date();
-    return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  };
-
-  const calculateProfileCompletion = (data: Partial<KYCFormData> | null, deal: Deal) => {
-    if (!data) return 25;
-    const fields = [
-      data.investorName || deal.customerName,
-      data.phone || deal.phone,
-      data.email || deal.email,
-      data.panNumber,
-      data.dob,
-      data.city || deal.location,
-      data.occupation,
-      data.aadhaarNumber,
-      data.address,
-      data.courierAddress,
-      data.bankName,
-      data.accountNumber,
-      data.ifscCode,
-      data.nominees?.[0]?.name,
-      data.nominees?.[0]?.relationship,
-      data.hasNoDemat || data.dematAccountNumber || data.dematDpId,
-    ];
-    const filled = fields.filter(f => Boolean(f && String(f).trim() && f !== 'Not provided')).length;
-    const pct = Math.round((filled / fields.length) * 100);
-    return Math.max(25, Math.min(100, pct));
-  };
-
-  const buildMergedProfileData = (
-    deal: Deal,
-    dbKyc: any,
-    matchingLead?: any,
-    matchingCustomer?: any
-  ): Partial<KYCFormData> & Record<string, any> => {
-    const savedKycKey = `nexus_kyc_data_${deal.id}`;
-    let saved: Partial<KYCFormData> | null = null;
-    try {
-      const raw = localStorage.getItem(savedKycKey);
-      if (raw) saved = JSON.parse(raw);
-    } catch { }
-
-    let dbNominees: NomineeItem[] = [];
-    if (dbKyc?.nomineesJson) {
-      try {
-        const parsed = typeof dbKyc.nomineesJson === 'string'
-          ? JSON.parse(dbKyc.nomineesJson)
-          : dbKyc.nomineesJson;
-        if (Array.isArray(parsed)) {
-          dbNominees = parsed.map((n: any, i: number) => ({
-            id: String(n.id || `nom-${i + 1}`),
-            name: String(n.name || n.nomineeName || ''),
-            relationship: String(n.relationship || n.nomineeRelationship || 'Spouse'),
-            dob: String(n.dob || n.nomineeDob || ''),
-            allocationPercentage: Number(n.allocationPercentage ?? n.nomineeAllocation) || 100,
-            address: String(n.address || n.nomineeAddress || ''),
-            guardianName: String(n.guardianName || ''),
-          }));
-        }
-      } catch (err) {
-        console.warn('Could not parse nomineesJson:', err);
-      }
-    }
-
-    const docFrom = (url?: string | null, label = 'Uploaded document') =>
-      url && String(url).trim() ? { name: label, size: '', type: '', url: String(url) } : null;
-
-    const savedNonEmpty: Record<string, any> = {};
-    if (saved && typeof saved === 'object') {
-      for (const [key, val] of Object.entries(saved)) {
-        if (val !== '' && val !== null && val !== undefined) {
-          if (Array.isArray(val)) {
-            if (val.length > 0) savedNonEmpty[key] = val;
-          } else {
-            savedNonEmpty[key] = val;
-          }
-        }
-      }
-    }
-
-    return {
-      ...savedNonEmpty,
-      investorName: dbKyc?.investorName || savedNonEmpty.investorName || deal.customerName || matchingLead?.name || matchingCustomer?.name || '',
-      phone: dbKyc?.phone || savedNonEmpty.phone || deal.phone || matchingLead?.phone || matchingCustomer?.phone || '',
-      email: dbKyc?.email || savedNonEmpty.email || deal.email || matchingLead?.email || matchingCustomer?.email || '',
-      gender: dbKyc?.gender || savedNonEmpty.gender || 'Male',
-      investorType: dbKyc?.investorType || savedNonEmpty.investorType || deal.investorType || 'Individual',
-      residentType: dbKyc?.residentType || savedNonEmpty.residentType || 'Resident Indian',
-      occupation: dbKyc?.occupation || savedNonEmpty.occupation || '',
-      city: dbKyc?.city || savedNonEmpty.city || deal.location || matchingLead?.location || matchingCustomer?.location || '',
-      state: dbKyc?.state || savedNonEmpty.state || '',
-      pincode: dbKyc?.pincode || savedNonEmpty.pincode || '',
-      address: dbKyc?.addressLine1 || dbKyc?.address || savedNonEmpty.address || '',
-      courierAddress: dbKyc?.addressLine2 || dbKyc?.courierAddress || savedNonEmpty.courierAddress || '',
-      country: dbKyc?.country || savedNonEmpty.country || 'India',
-      panNumber: dbKyc?.panNumber || savedNonEmpty.panNumber || (deal as any).pan || matchingLead?.customFields?.pan || matchingCustomer?.customFields?.pan || '',
-      nameAsPerPan: dbKyc?.nameAsPerPan || dbKyc?.investorName || savedNonEmpty.nameAsPerPan || deal.customerName || '',
-      aadhaarNumber: dbKyc?.aadhaarNumber || savedNonEmpty.aadhaarNumber || '',
-      fatherName: dbKyc?.fatherName || savedNonEmpty.fatherName || '',
-      dob: sanitizeDobString(dbKyc?.dateOfBirth || dbKyc?.dob || savedNonEmpty.dob || ''),
-      bankName: dbKyc?.bankName || savedNonEmpty.bankName || '',
-      accountNumber: dbKyc?.accountNumber || savedNonEmpty.accountNumber || '',
-      ifscCode: dbKyc?.ifscCode || savedNonEmpty.ifscCode || '',
-      swiftCode: dbKyc?.swiftCode || savedNonEmpty.swiftCode || '',
-      accountHolderName: dbKyc?.accountHolderName || dbKyc?.investorName || savedNonEmpty.accountHolderName || deal.customerName || '',
-      accountType: dbKyc?.accountType || savedNonEmpty.accountType || '',
-      branchName: dbKyc?.branchName || savedNonEmpty.branchName || '',
-      hasNoDemat: dbKyc?.hasNoDemat !== undefined ? Boolean(dbKyc.hasNoDemat) : Boolean(savedNonEmpty.hasNoDemat),
-      dematAccountNumber: dbKyc?.dematAccountNumber || savedNonEmpty.dematAccountNumber || '',
-      dematDepository: dbKyc?.dematDepository || savedNonEmpty.dematDepository || '',
-      dematDpId: dbKyc?.dpId || dbKyc?.dematDpId || savedNonEmpty.dematDpId || '',
-      dematClientId: dbKyc?.dematClientId || savedNonEmpty.dematClientId || '',
-      nominees: dbNominees.length ? dbNominees : (savedNonEmpty.nominees as NomineeItem[] | undefined) || [],
-      aadhaarDoc: docFrom(dbKyc?.aadhaarDocumentUrl, 'Aadhaar (uploaded)') || savedNonEmpty.aadhaarDoc || null,
-      panDoc: docFrom(dbKyc?.panDocumentUrl, 'PAN (uploaded)') || savedNonEmpty.panDoc || null,
-      bankProofDoc: docFrom(dbKyc?.bankChequeUrl, 'Bank proof (uploaded)') || savedNonEmpty.bankProofDoc || null,
-      dematDoc: docFrom(dbKyc?.dematDocumentUrl, 'Demat proof (uploaded)') || savedNonEmpty.dematDoc || null,
-      photoDoc: docFrom(dbKyc?.photoUrl || savedNonEmpty.photoUrl, 'Investor Photo (uploaded)') || savedNonEmpty.photoDoc || null,
-      photoUrl: dbKyc?.photoUrl || savedNonEmpty.photoUrl || (savedNonEmpty.photoDoc as any)?.url || null,
-      submittedAt: dbKyc?.submittedAt || savedNonEmpty.submittedAt || null,
-      customerConsentTimestamp: dbKyc?.customerConsentTimestamp || savedNonEmpty.customerConsentTimestamp || null,
-    };
-  };
+  // getGhlId, getJoinedDate, calculateProfileCompletion imported directly from helpers
 
   const handleOpenCustomerProfile = (deal: Deal) => {
     setSelectedCustomerDeal(deal);
-
-    const fDigits = (deal.phone || '').replace(/\D/g, '').slice(-10);
-    const matchingLead = leads.find(l => {
-      if (deal.customerId && l.id === deal.customerId) return true;
-      const lDigits = (l.phone || '').replace(/\D/g, '').slice(-10);
-      return Boolean(lDigits && fDigits && lDigits === fDigits);
-    });
-    const matchingCustomer = customers.find(c => {
-      if (deal.customerId && c.id === deal.customerId) return true;
-      const cDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
-      return Boolean(cDigits && fDigits && cDigits === fDigits);
-    });
+    const { matchingLead, matchingCustomer } = findMatchingLeadAndCustomer(deal, leads, customers);
 
     // 1. Stable lookup using stable investor / deal / KYC record ID and company scope first
     const dbKyc = findBackendKyc(deal, dbKycs, tenant?.id);
@@ -1214,135 +710,36 @@ const GhlIrmKycView: React.FC = () => {
     }
     setIsAssistedFlow(!!isAssisted);
 
-    // Check if there is existing saved KYC data for this deal
+    // Retrieve saved KYC data if any
     const savedKycKey = targetDeal ? `nexus_kyc_data_${targetDeal.id}` : null;
-    let initialForm = BLANK_KYC_FORM;
-
+    let savedKycData: Partial<KYCFormData> | null = null;
     if (savedKycKey) {
       try {
         const existing = localStorage.getItem(savedKycKey);
-        if (existing) {
-          initialForm = JSON.parse(existing);
-        }
-      } catch {
-        // fallback
-      }
-    }
-
-    if (targetDeal && (!savedKycKey || !localStorage.getItem(savedKycKey))) {
-      const matchLead = leads.find(l => (targetDeal.phone && l.phone && l.phone.replace(/\D/g, '').slice(-10) === targetDeal.phone.replace(/\D/g, '').slice(-10)) || (l.id === targetDeal.customerId));
-      const matchCust = customers.find(c => (targetDeal.phone && c.phone && c.phone.replace(/\D/g, '').slice(-10) === targetDeal.phone.replace(/\D/g, '').slice(-10)) || (c.id === targetDeal.customerId));
-      const custom = matchLead?.customFields || matchCust?.customFields || {};
-
-      initialForm = {
-        ...BLANK_KYC_FORM,
-        investorName: targetDeal.customerName || '',
-        phone: targetDeal.phone || '+91 ',
-        email: targetDeal.email || '',
-        city: targetDeal.location || custom.city || '',
-        nameAsPerPan: targetDeal.customerName || '',
-        accountHolderName: targetDeal.customerName || '',
-        panNumber: custom.panNumber || custom.pan || '',
-        aadhaarNumber: custom.aadhaarNumber || custom.aadhaar || '',
-        occupation: custom.occupation || '',
-        address: custom.address || '',
-        state: custom.state || '',
-        pincode: custom.pincode || '',
-      };
-    }
-
-    // If backend record exists in dbKycs, reload genuine submitted/drafted KYC data
-    if (targetDeal) {
-      const dbKyc = findBackendKyc(targetDeal, dbKycs, tenant?.id);
-
-      if (dbKyc) {
-        let dbNominees: NomineeItem[] = [];
-        let hasNomineeFlag = false;
-        if (dbKyc.nomineesJson) {
-          try {
-            const parsed = typeof dbKyc.nomineesJson === 'string'
-              ? JSON.parse(dbKyc.nomineesJson)
-              : dbKyc.nomineesJson;
-            if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.name) {
-              dbNominees = parsed.map((n: any, i: number) => ({
-                id: String(n.id || `nom-${i + 1}`),
-                name: String(n.name || n.nomineeName || ''),
-                relationship: String(n.relationship || n.nomineeRelationship || 'Spouse'),
-                dob: String(n.dob || n.nomineeDob || ''),
-                allocationPercentage: Number(n.allocationPercentage ?? n.nomineeAllocation) || 100,
-                address: String(n.address || n.nomineeAddress || ''),
-                guardianName: String(n.guardianName || ''),
-              }));
-              hasNomineeFlag = true;
-            }
-          } catch {}
-        }
-
-        const docFrom = (url?: string | null, label = 'Uploaded document') =>
-          url && String(url).trim() ? { name: label, size: 'Saved', type: 'application/pdf', url: String(url) } : null;
-
-        initialForm = {
-          ...initialForm,
-          investorName: dbKyc.investorName || initialForm.investorName || targetDeal.customerName || '',
-          phone: dbKyc.phone || initialForm.phone || targetDeal.phone || '',
-          email: dbKyc.email || initialForm.email || targetDeal.email || '',
-          gender: dbKyc.gender || initialForm.gender || 'Male',
-          investorType: dbKyc.investorType || initialForm.investorType || 'Individual / Retail HNW',
-          residentType: dbKyc.residentType || initialForm.residentType || 'Resident Indian (RI)',
-          occupation: dbKyc.occupation || initialForm.occupation || '',
-          panNumber: dbKyc.panNumber || initialForm.panNumber || '',
-          nameAsPerPan: dbKyc.nameAsPerPan || dbKyc.investorName || initialForm.nameAsPerPan || '',
-          aadhaarNumber: dbKyc.aadhaarNumber || initialForm.aadhaarNumber || '',
-          fatherName: dbKyc.fatherName || initialForm.fatherName || '',
-          dob: sanitizeDobString(dbKyc.dateOfBirth || dbKyc.dob || initialForm.dob || ''),
-          address: dbKyc.addressLine1 || dbKyc.address || initialForm.address || '',
-          courierAddress: dbKyc.addressLine2 || dbKyc.courierAddress || initialForm.courierAddress || '',
-          country: dbKyc.country || initialForm.country || 'India',
-          state: dbKyc.state || initialForm.state || '',
-          city: dbKyc.city || initialForm.city || '',
-          pincode: dbKyc.pincode || initialForm.pincode || '',
-          bankName: dbKyc.bankName || initialForm.bankName || '',
-          accountNumber: dbKyc.accountNumber || initialForm.accountNumber || '',
-          ifscCode: dbKyc.ifscCode || initialForm.ifscCode || '',
-          accountType: dbKyc.accountType || initialForm.accountType || 'Savings Account',
-          accountHolderName: dbKyc.accountHolderName || dbKyc.nameAsPerPan || dbKyc.investorName || initialForm.accountHolderName || '',
-          hasNoDemat: dbKyc.dematAccountNumber ? false : initialForm.hasNoDemat,
-          dematAccountNumber: dbKyc.dematAccountNumber || initialForm.dematAccountNumber || '',
-          dematDepository: dbKyc.dematDepository || initialForm.dematDepository || 'CDSL',
-          dematDpId: dbKyc.dpId || dbKyc.dematDpId || initialForm.dematDpId || '',
-          dematClientId: dbKyc.dematClientId || initialForm.dematClientId || '',
-          hasNominee: hasNomineeFlag,
-          nominees: dbNominees,
-          aadhaarDoc: docFrom(dbKyc.aadhaarDocumentUrl, 'Aadhaar (saved)') || initialForm.aadhaarDoc,
-          panDoc: docFrom(dbKyc.panDocumentUrl, 'PAN (saved)') || initialForm.panDoc,
-          bankProofDoc: docFrom(dbKyc.bankChequeUrl, 'Bank proof (saved)') || initialForm.bankProofDoc,
-          dematDoc: docFrom(dbKyc.dematDocumentUrl, 'Demat statement (saved)') || initialForm.dematDoc,
-          photoDoc: docFrom(dbKyc.photoUrl, 'Investor Photo (saved)') || initialForm.photoDoc,
-        };
-      }
-    }
-
-    // Check if there was a saved draft with step info
-    let resumeStep = targetStep;
-    if (targetDeal) {
-      try {
-        const draftMeta = localStorage.getItem(`nexus_kyc_draft_${targetDeal.id}`);
-        if (draftMeta) {
-          const parsed = JSON.parse(draftMeta);
-          if (parsed.savedAt) {
-            setLastSavedDraftAt(parsed.savedAt);
-          }
-          if (!resumeStep && parsed.step && parsed.step >= 1 && parsed.step <= 5) {
-            resumeStep = parsed.step;
-          }
-        }
+        if (existing) savedKycData = JSON.parse(existing);
       } catch {}
+    }
+
+    const dbKyc = targetDeal ? findBackendKyc(targetDeal, dbKycs, tenant?.id) : null;
+    const initialForm = buildInitialKycFormData({
+      targetDeal,
+      leads,
+      customers,
+      dbKyc,
+      savedKycData,
+      blankForm: BLANK_KYC_FORM,
+    });
+
+    const draftMetaJson = targetDeal ? localStorage.getItem(`nexus_kyc_draft_${targetDeal.id}`) : null;
+    const { resumeStep, lastSavedDraftAt } = resolveKycResumeStep(targetStep, draftMetaJson);
+    if (lastSavedDraftAt) {
+      setLastSavedDraftAt(lastSavedDraftAt);
     }
 
     setFormData(initialForm);
     setFormErrors({});
     setValidationErrorSummary(null);
-    setCurrentStep(resumeStep || 1);
+    setCurrentStep(resumeStep);
     setViewMode('flow');
   };
 
@@ -1351,83 +748,10 @@ const GhlIrmKycView: React.FC = () => {
   };
 
   const handleCorrectKycDetails = (deal: Deal) => {
-    // Determine the flagged step from flaggedSections or remarks
-    const flagged = (deal.flaggedSections || []).map(s => String(s).toLowerCase());
-    const remarks = String(deal.remarks || '').toLowerCase();
-    let targetStep: 1 | 2 | 3 | 4 | 5 = 2; // Default to identity (PAN/Aadhaar)
-
-    if (flagged.some(s => s.includes('bank')) || remarks.includes('bank') || remarks.includes('ifsc') || remarks.includes('account')) {
-      targetStep = 3;
-    } else if (flagged.some(s => s.includes('demat')) || remarks.includes('demat') || remarks.includes('dp')) {
-      targetStep = 4;
-    } else if (flagged.some(s => s.includes('nominee')) || remarks.includes('nominee')) {
-      targetStep = 5;
-    } else if (flagged.some(s => s.includes('pan') || s.includes('aadhaar') || s.includes('identity')) || remarks.includes('pan') || remarks.includes('aadhaar')) {
-      targetStep = 2;
-    } else if (flagged.some(s => s.includes('basic') || s.includes('personal'))) {
-      targetStep = 1;
-    }
-
+    const targetStep = determineKycCorrectionStep(deal);
     startAssistedKycFlow(deal, targetStep);
   };
 
-  /** Resolves the appropriate entity type and id for uploading KYC documents to /documents */
-  const resolveDocUploadEntity = (deal: Deal): { entityType: string; entityId: string } => {
-    // 1. Direct positive numeric customer ID on deal
-    const parsedCust = Number(deal.customerId);
-    if (Number.isInteger(parsedCust) && parsedCust > 0) {
-      return { entityType: 'investor', entityId: String(parsedCust) };
-    }
-
-    // 2. Prefixed numeric customer ID (e.g. 'customer-14', 'cust-14', 'db-14')
-    if (typeof deal.customerId === 'string') {
-      const stripped = deal.customerId.replace(/^(customer-|cust-|db-)/i, '');
-      const numStripped = Number(stripped);
-      if (Number.isInteger(numStripped) && numStripped > 0) {
-        return { entityType: 'investor', entityId: String(numStripped) };
-      }
-    }
-
-    // 3. Match against loaded customers by phone/email/id
-    const phoneDigits = (deal.phone || '').replace(/\D/g, '').slice(-10);
-    const matchCust = customers.find(c =>
-      (deal.customerId && (c.id === deal.customerId || String(c.id) === String(deal.customerId))) ||
-      (phoneDigits && c.phone && c.phone.replace(/\D/g, '').slice(-10) === phoneDigits) ||
-      (deal.email && c.email && c.email.trim().toLowerCase() === deal.email.trim().toLowerCase())
-    );
-    if (matchCust) {
-      const custNum = Number(matchCust.id);
-      if (Number.isInteger(custNum) && custNum > 0) {
-        return { entityType: 'investor', entityId: String(custNum) };
-      }
-    }
-
-    // 4. Match against loaded leads by phone/email/id
-    const matchLead = leads.find(l =>
-      (deal.customerId && (l.id === deal.customerId || String(l.id) === String(deal.customerId))) ||
-      (phoneDigits && l.phone && l.phone.replace(/\D/g, '').slice(-10) === phoneDigits) ||
-      (deal.email && l.email && l.email.trim().toLowerCase() === deal.email.trim().toLowerCase())
-    );
-    if (matchLead) {
-      const leadNum = Number(matchLead.id);
-      if (Number.isInteger(leadNum) && leadNum > 0) {
-        return { entityType: 'lead', entityId: String(leadNum) };
-      }
-    }
-
-    // 5. Deal numeric ID
-    const dealNum = Number(deal.id);
-    if (Number.isInteger(dealNum) && dealNum > 0) {
-      return { entityType: 'deal', entityId: String(dealNum) };
-    }
-
-    // 6. Explicit validation: Reject fallback '0' and invalid/missing identifiers
-    const candidateId = String(deal.id || deal.customerId || '').trim();
-    if (!candidateId || candidateId === '0' || candidateId === 'undefined' || candidateId === 'null') {
-      throw new Error(`Cannot upload document: Missing or invalid entity identifier for deal "${deal.customerName || deal.title || deal.id || 'Unknown'}".`);
-    }
-    return { entityType: 'deal', entityId: candidateId };
-  };
 
   /** Uploads a KYC document file to the server (once) and returns its stored URL. */
   const uploadKycDoc = async (
@@ -1450,7 +774,7 @@ const GhlIrmKycView: React.FC = () => {
         throw new Error(`Please re-attach the ${category} document and try again.`);
       }
 
-      const { entityType, entityId } = resolveDocUploadEntity(deal);
+      const { entityType, entityId } = resolveDocUploadEntityHelper(deal, customers, leads);
 
       const fd = new FormData();
       fd.append('Name', file.name);
@@ -1519,45 +843,7 @@ const GhlIrmKycView: React.FC = () => {
       if (data.photoDoc && docUrls.photo) data.photoDoc.url = docUrls.photo;
       saveKycLocal(deal.id, data);
 
-      const payload = {
-        investorId: deal.customerId ? Number(deal.customerId) || 0 : 0,
-        kycId: deal.kycId || (deal as any).kycRecordId || undefined,
-        dealId: Number(deal.id) || undefined,
-        investorName: data.investorName || deal.customerName,
-        phone: data.phone || deal.phone,
-        email: data.email || deal.email,
-        gender: data.gender,
-        investorType: data.investorType,
-        residentType: data.residentType,
-        occupation: data.occupation,
-        panNumber: data.panNumber,
-        nameAsPerPan: data.nameAsPerPan,
-        aadhaarNumber: data.aadhaarNumber,
-        fatherName: data.fatherName,
-        dob: data.dob,
-        country: data.country,
-        addressLine1: data.address,
-        addressLine2: data.courierAddress,
-        city: data.city,
-        state: data.state,
-        pincode: data.pincode,
-        bankName: data.bankName,
-        accountNumber: data.accountNumber,
-        ifscCode: data.ifscCode,
-        accountType: data.accountType,
-        dematAccountNumber: data.hasNoDemat ? null : data.dematAccountNumber,
-        nomineesJson: data.hasNominee && data.nominees && data.nominees.length > 0 ? JSON.stringify(data.nominees) : '[]',
-        panDocumentUrl: docUrls.pan,
-        aadhaarDocumentUrl: docUrls.aadhaar,
-        bankChequeUrl: docUrls.bank,
-        dematDocumentUrl: docUrls.demat,
-        photoUrl: docUrls.photo || data.photoUrl || undefined,
-        // Consent is only captured on final submit; a draft must never claim it was obtained.
-        customerConsentObtained: false,
-        customerConsentTimestamp: null,
-        customerConsentDetails: null,
-        isFinalSubmit: false,
-      };
+      const payload = buildAssistedKycPayload(deal, data, docUrls, { isFinalSubmit: false });
       const res = await fetch(apiUrl('/irm/kyc/assisted-draft'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
@@ -1583,44 +869,23 @@ const GhlIrmKycView: React.FC = () => {
       const bankUrl = await uploadKycDoc(data.bankProofDoc, 'KYC - Bank Proof', deal);
       const dematUrl = data.hasNoDemat ? null : await uploadKycDoc(data.dematDoc, 'KYC - Demat Statement', deal);
       const photoUrl = await uploadKycDoc(data.photoDoc, 'KYC - Investor Photo', deal);
-      const payload = {
-        investorId: deal.customerId ? Number(deal.customerId) || 0 : 0,
-        kycId: deal.kycId || (deal as any).kycRecordId || undefined,
-        dealId: Number(deal.id) || undefined,
-        investorName: data.investorName || deal.customerName,
-        phone: data.phone || deal.phone,
-        email: data.email || deal.email,
-        gender: data.gender,
-        investorType: data.investorType,
-        residentType: data.residentType,
-        occupation: data.occupation,
-        panNumber: data.panNumber,
-        nameAsPerPan: data.nameAsPerPan,
-        aadhaarNumber: data.aadhaarNumber,
-        fatherName: data.fatherName,
-        dob: data.dob,
-        country: data.country,
-        addressLine1: data.address,
-        addressLine2: data.courierAddress,
-        city: data.city,
-        state: data.state,
-        pincode: data.pincode,
-        bankName: data.bankName,
-        accountNumber: data.accountNumber,
-        ifscCode: data.ifscCode,
-        accountType: data.accountType,
-        dematAccountNumber: data.hasNoDemat ? null : data.dematAccountNumber,
-        nomineesJson: data.hasNominee && data.nominees && data.nominees.length > 0 ? JSON.stringify(data.nominees) : '[]',
-        panDocumentUrl: panUrl,
-        aadhaarDocumentUrl: aadhaarUrl,
-        bankChequeUrl: bankUrl,
-        dematDocumentUrl: dematUrl,
-        photoUrl: photoUrl || data.photoUrl || undefined,
-        customerConsentObtained: Boolean(customerConsentChecked),
-        customerConsentTimestamp: new Date().toISOString(),
-        customerConsentDetails: "Customer verbal and electronic consent obtained during assisted KYC session.",
-        isFinalSubmit: true,
-      };
+      const payload = buildAssistedKycPayload(
+        deal,
+        data,
+        {
+          pan: panUrl,
+          aadhaar: aadhaarUrl,
+          bank: bankUrl,
+          demat: dematUrl,
+          photo: photoUrl,
+        },
+        {
+          isFinalSubmit: true,
+          customerConsentObtained: Boolean(customerConsentChecked),
+          customerConsentTimestamp: new Date().toISOString(),
+          customerConsentDetails: "Customer verbal and electronic consent obtained during assisted KYC session.",
+        }
+      );
       const res = await fetch(apiUrl('/irm/kyc/assisted-submit'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
@@ -1654,14 +919,7 @@ const GhlIrmKycView: React.FC = () => {
 
     // 2. Save draft metadata
     const nowIso = new Date().toISOString();
-    const draftPayload = {
-      isAssisted: true,
-      step: currentStep,
-      savedAt: nowIso,
-      assistedByIrmId: user?.id,
-      assistedByIrmName: user?.name,
-      status: 'Assisted Draft',
-    };
+    const draftPayload = buildKycDraftMetadata(currentStep, user, nowIso);
     localStorage.setItem(`nexus_kyc_draft_${dealId}`, JSON.stringify(draftPayload));
     setLastSavedDraftAt(nowIso);
 
@@ -1672,7 +930,7 @@ const GhlIrmKycView: React.FC = () => {
         ...selectedDeal,
         customerKycStatus: 'Assisted Draft' as any,
       };
-      persistDeal(updatedDeal).catch(() => {});
+      void persistDeal(updatedDeal).catch(() => {});
     }
 
     // 4. Save to backend if authenticated (awaiting upload & draft persistence)
@@ -1692,123 +950,6 @@ const GhlIrmKycView: React.FC = () => {
       showToast(`Assisted KYC draft saved at Step ${currentStep} of 5. You can resume at any time.`);
     }
     return true;
-  };
-
-  const handleOpenSectionEdit = (section: 'personal' | 'address') => {
-    setEditingSection(section);
-    const deal = selectedCustomerDeal;
-    const current = profileKycData || {};
-
-    if (section === 'personal') {
-      setSectionFormData({
-        investorName: current.investorName || deal?.customerName || '',
-        email: current.email || deal?.email || '',
-        phone: current.phone || deal?.phone || '',
-        panNumber: current.panNumber || '',
-        city: current.city || (deal ? getResolvedLocation(deal) : '') || '',
-        dob: current.dob || '',
-        occupation: current.occupation || '',
-        gender: current.gender || '',
-        investorType: current.investorType || '',
-        residentType: current.residentType || '',
-        preferredAssetClass: deal ? (getIrmPreferredAssetClass(deal) === '—' ? '' : getIrmPreferredAssetClass(deal)) : '',
-        preferredAssetClassConfirmed: deal ? getIrmPreferredAssetClass(deal) !== '—' : false,
-      });
-    } else {
-      setSectionFormData({
-        nameAsPerPan: current.nameAsPerPan || current.investorName || deal?.customerName || '',
-        fatherName: current.fatherName || '',
-        aadhaarNumber: current.aadhaarNumber || '',
-        address: current.address || '',
-        courierAddress: current.courierAddress || current.address || '',
-        city: current.city || (deal ? getResolvedLocation(deal) : '') || '',
-        state: current.state || '',
-        pincode: current.pincode || '',
-        country: current.country || 'India',
-      });
-    }
-  };
-  void handleOpenSectionEdit;
-
-  const handleSaveSectionEdit = () => {
-    if (!selectedCustomerDeal) return;
-    const deal = selectedCustomerDeal;
-    const dealId = deal.id;
-    const savedKey = `nexus_kyc_data_${dealId}`;
-
-    let currentSaved: any = {};
-    try {
-      const raw = localStorage.getItem(savedKey);
-      if (raw) currentSaved = JSON.parse(raw);
-    } catch { }
-
-    const updatedData: Partial<KYCFormData> = {
-      ...currentSaved,
-      ...(profileKycData || {}),
-      ...sectionFormData,
-    };
-
-    saveKycLocal(dealId, updatedData);
-    setProfileKycData(updatedData);
-
-    // Update Deal in storageService if primary contact fields changed
-    let dealChanged = false;
-    const updatedDeal: Deal = { ...deal };
-    if (sectionFormData.investorName && sectionFormData.investorName !== deal.customerName) {
-      updatedDeal.customerName = sectionFormData.investorName;
-      dealChanged = true;
-    }
-    if (sectionFormData.phone && sectionFormData.phone !== deal.phone) {
-      updatedDeal.phone = sectionFormData.phone;
-      dealChanged = true;
-    }
-    if (sectionFormData.email && sectionFormData.email !== deal.email) {
-      updatedDeal.email = sectionFormData.email;
-      dealChanged = true;
-    }
-    if (sectionFormData.city && sectionFormData.city !== deal.location) {
-      updatedDeal.location = sectionFormData.city;
-      dealChanged = true;
-    }
-
-    // Save preferred asset class if changed
-    if (editingSection === 'personal') {
-      const fDigits = (deal.phone || '').replace(/\D/g, '').slice(-10);
-      const isConfirmed = Boolean(sectionFormData.preferredAssetClass?.trim()) && sectionFormData.preferredAssetClassConfirmed === true;
-      const val = isConfirmed ? (sectionFormData.preferredAssetClass?.trim() || '') : '';
-      if (updatedDeal.preferredAssetClass !== (val || undefined)) {
-        updatedDeal.preferredAssetClass = val || undefined;
-        dealChanged = true;
-      }
-      const prefObj = {
-        preferredAssetClass: val,
-        confirmed: isConfirmed,
-      };
-      if (isConfirmed) {
-        if (deal.customerId) localStorage.setItem(`nexus_irm_pref_${deal.customerId}`, JSON.stringify(prefObj));
-        if (fDigits) localStorage.setItem(`nexus_irm_pref_${fDigits}`, JSON.stringify(prefObj));
-        localStorage.setItem(`nexus_irm_pref_${deal.id}`, JSON.stringify(prefObj));
-      } else {
-        if (deal.customerId) localStorage.removeItem(`nexus_irm_pref_${deal.customerId}`);
-        if (fDigits) localStorage.removeItem(`nexus_irm_pref_${fDigits}`);
-        localStorage.removeItem(`nexus_irm_pref_${deal.id}`);
-      }
-    }
-
-    if (dealChanged) {
-      void persistDeal(updatedDeal).catch(_e => showToast("Error saving deal:"));
-      setSelectedCustomerDeal(updatedDeal);
-      void loadData();
-    }
-
-    const currentStatus = localStorage.getItem(`nexus_kyc_status_${dealId}`);
-    if (currentStatus !== 'Completed' && currentStatus !== 'Submitted for Review') {
-      localStorage.setItem(`nexus_kyc_status_${dealId}`, 'Partially Completed');
-    }
-
-    window.dispatchEvent(new Event('nexus_storage_updated'));
-    setEditingSection(null);
-    showToast(`${editingSection === 'personal' ? 'Personal Details' : 'Address & Identity'} updated successfully!`);
   };
 
   // Advance deal to opportunity — saves to DB
@@ -1984,51 +1125,14 @@ const GhlIrmKycView: React.FC = () => {
 
   // ── Step Validations ────────────────────────────────────────────────────────
   const validateStep = (step: number): boolean => {
-    const errs = validateKycStep(step as 1 | 2 | 3 | 4 | 5, formData);
-
-    // In Assisted KYC flow, validate document uploads:
-    if (step === 2) {
-      if (!formData.aadhaarDoc) {
-        errs.aadhaarDoc = 'Upload Aadhaar is required';
-      } else if (!formData.aadhaarDoc.url && !pendingDocFiles.has(formData.aadhaarDoc)) {
-        errs.aadhaarDoc = 'Please re-attach the Aadhaar document.';
-      }
-      if (!formData.panDoc) {
-        errs.panDoc = 'Upload PAN is required';
-      } else if (!formData.panDoc.url && !pendingDocFiles.has(formData.panDoc)) {
-        errs.panDoc = 'Please re-attach the PAN document.';
-      }
-      if (!formData.photoDoc) {
-        errs.photoDoc = 'Upload Investor Face Photo is required for biometric verification';
-      } else if (!formData.photoDoc.url && !pendingDocFiles.has(formData.photoDoc)) {
-        errs.photoDoc = 'Please re-attach the Investor Face Photo.';
-      }
-    }
-    if (step === 3) {
-      if (!formData.bankProofDoc) {
-        errs.bankProofDoc = 'Upload Bank Statement / Cheque / Passbook is required';
-      } else if (!formData.bankProofDoc.url && !pendingDocFiles.has(formData.bankProofDoc)) {
-        errs.bankProofDoc = 'Please re-attach the Bank Statement / Cheque.';
-      }
-    }
-    if (step === 4) {
-      if (!formData.hasNoDemat) {
-        if (!formData.dematDoc) {
-          errs.dematDoc = 'Upload Demat Statement is required';
-        } else if (!formData.dematDoc.url && !pendingDocFiles.has(formData.dematDoc)) {
-          errs.dematDoc = 'Please re-attach the Demat Statement.';
-        }
-      }
-    }
-
-    const count = Object.keys(errs).length;
-    if (count > 0) {
-      setValidationErrorSummary(`Please correct the ${count} required field(s) marked in red below before continuing.`);
-    } else {
-      setValidationErrorSummary(null);
-    }
-    setFormErrors(errs);
-    return count === 0;
+    const { isValid, errors, summary } = validateKycStepWithDocs(
+      step,
+      formData,
+      doc => Boolean(doc?.url || (doc && pendingDocFiles.has(doc)))
+    );
+    setFormErrors(errors);
+    setValidationErrorSummary(summary);
+    return isValid;
   };
 
   const handleContinue = async () => {
@@ -2112,15 +1216,7 @@ const GhlIrmKycView: React.FC = () => {
     const dealId = selectedDeal.id;
     const nowIso = new Date().toISOString();
 
-    const assistedMetadata = {
-      isAssisted: true,
-      assistedByIrmId: user?.id,
-      assistedByIrmName: user?.name,
-      submittedAt: nowIso,
-      customerConsentObtained: true,
-      customerConsentTimestamp: nowIso,
-      status: 'Assisted KYC – Submitted for Verification',
-    };
+    const assistedMetadata = buildAssistedSubmissionMetadata(user, nowIso);
 
     // 1. Persist full KYC form data in localStorage
     saveKycLocal(dealId, {
@@ -2142,19 +1238,7 @@ const GhlIrmKycView: React.FC = () => {
       year: 'numeric',
     });
 
-    const docsToSave: Array<{ name: string; size: string; type: string; category: string }> = [];
-    if (formData.aadhaarDoc) {
-      docsToSave.push({ ...formData.aadhaarDoc, category: 'KYC - Aadhaar' });
-    }
-    if (formData.panDoc) {
-      docsToSave.push({ ...formData.panDoc, category: 'KYC - PAN' });
-    }
-    if (formData.bankProofDoc) {
-      docsToSave.push({ ...formData.bankProofDoc, category: 'KYC - Bank Proof' });
-    }
-    if (formData.dematDoc && !formData.hasNoDemat) {
-      docsToSave.push({ ...formData.dematDoc, category: 'KYC - Demat Statement' });
-    }
+    const docsToSave = collectKycDocsForStorage(formData);
 
     docsToSave.forEach(d => {
       const docItem: DocumentItem = {
@@ -2281,78 +1365,13 @@ const GhlIrmKycView: React.FC = () => {
 
   const totalKycInvestors = deals.length;
 
-  const awaitingVerificationCount = useMemo(() => {
-    return deals.filter(d => {
-      const norm = normalizeLegacyKycStatus(d.kycStatus, d.verifiedBy);
-      if (norm === 'Verified') return false;
-      const cStatus = resolveCustomerKycStatus(d);
-      return (
-        cStatus === 'Submitted' ||
-        cStatus === 'Under Verification' ||
-        cStatus === 'Completed' ||
-        cStatus === 'Assisted KYC – Submitted for Verification' ||
-        (d as any).customerKycStatus === 'Assisted KYC – Submitted for Verification'
-      );
-    }).length;
+  const { awaiting: awaitingVerificationCount, pending: pendingSubmissionCount, verified: verifiedCount } = useMemo(() => {
+    return countKpiMetrics(deals, resolveCustomerKycStatus);
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- resolveCustomerKycStatus is a stable function defined in module scope
   }, [deals, resolveCustomerKycStatus]);
-
-  const pendingSubmissionCount = useMemo(() => {
-    return deals.filter(d => {
-      const norm = normalizeLegacyKycStatus(d.kycStatus, d.verifiedBy);
-      if (norm === 'Verified') return false;
-      const cStatus = resolveCustomerKycStatus(d);
-      return !(
-        cStatus === 'Submitted' ||
-        cStatus === 'Under Verification' ||
-        cStatus === 'Completed' ||
-        cStatus === 'Assisted KYC – Submitted for Verification' ||
-        (d as any).customerKycStatus === 'Assisted KYC – Submitted for Verification'
-      );
-    }).length;
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- resolveCustomerKycStatus is a stable function defined in module scope
-  }, [deals, resolveCustomerKycStatus]);
-
-  const verifiedCount = useMemo(() => {
-    return deals.filter(d => {
-      return normalizeLegacyKycStatus(d.kycStatus, d.verifiedBy) === 'Verified';
-    }).length;
-  }, [deals]);
 
   const filteredDeals = useMemo(() => {
-    if (activeKpiFilter === 'all') return deals;
-    if (activeKpiFilter === 'awaiting') {
-      return deals.filter(d => {
-        const norm = normalizeLegacyKycStatus(d.kycStatus, d.verifiedBy);
-        if (norm === 'Verified') return false;
-        const cStatus = resolveCustomerKycStatus(d);
-        return (
-          cStatus === 'Submitted' ||
-          cStatus === 'Under Verification' ||
-          cStatus === 'Completed' ||
-          cStatus === 'Assisted KYC – Submitted for Verification' ||
-          (d as any).customerKycStatus === 'Assisted KYC – Submitted for Verification'
-        );
-      });
-    }
-    if (activeKpiFilter === 'pending') {
-      return deals.filter(d => {
-        const norm = normalizeLegacyKycStatus(d.kycStatus, d.verifiedBy);
-        if (norm === 'Verified') return false;
-        const cStatus = resolveCustomerKycStatus(d);
-        return !(
-          cStatus === 'Submitted' ||
-          cStatus === 'Under Verification' ||
-          cStatus === 'Completed' ||
-          cStatus === 'Assisted KYC – Submitted for Verification' ||
-          (d as any).customerKycStatus === 'Assisted KYC – Submitted for Verification'
-        );
-      });
-    }
-    if (activeKpiFilter === 'verified') {
-      return deals.filter(d => normalizeLegacyKycStatus(d.kycStatus, d.verifiedBy) === 'Verified');
-    }
-    return deals;
+    return filterDealsByKpi(deals, activeKpiFilter, resolveCustomerKycStatus);
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- resolveCustomerKycStatus is a stable function defined in module scope
   }, [deals, activeKpiFilter, resolveCustomerKycStatus]);
 
@@ -2462,9 +1481,7 @@ const GhlIrmKycView: React.FC = () => {
             {capacity}
           </span>
         ) : (
-          <span className="kyc-not-specified-badge">
-            Not Specified
-          </span>
+          <NotSpecifiedBadge />
         );
       },
     },
@@ -2475,16 +1492,7 @@ const GhlIrmKycView: React.FC = () => {
       sortable: true,
       render: deal => {
         const val = getCustomerInvestmentAmount(deal);
-        const isSpecified = val && val !== '—' && val.trim() !== '' && val.toLowerCase() !== 'not specified';
-        return isSpecified ? (
-          <span style={{ color: '#10b981', fontWeight: 800, fontSize: 13, whiteSpace: 'nowrap', display: 'inline-block' }}>
-            {val}
-          </span>
-        ) : (
-          <span className="kyc-not-specified-badge">
-            Not Specified
-          </span>
-        );
+        return <SpecifiedValueBadge value={val} />;
       },
     },
     ...(isGhlAdmin ? [{
@@ -2503,16 +1511,7 @@ const GhlIrmKycView: React.FC = () => {
       width: '150px',
       render: deal => {
         const pref = getIrmPreferredAssetClass(deal);
-        const isSpecified = pref && pref !== '—' && pref.trim() !== '' && pref.toLowerCase() !== 'not specified';
-        return isSpecified ? (
-          <span className="kyc-pref-badge">
-            {pref}
-          </span>
-        ) : (
-          <span className="kyc-not-specified-badge">
-            Not Specified
-          </span>
-        );
+        return <PreferredAssetBadge preferredAssetClass={pref} />;
       },
     },
     {
@@ -2610,121 +1609,7 @@ const GhlIrmKycView: React.FC = () => {
             );
           }
 
-          if (status === 'Assisted KYC – Submitted for Verification') {
-            return (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  padding: '4px 10px',
-                  borderRadius: 6,
-                  backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                  color: '#059669',
-                  border: '1px solid rgba(16, 185, 129, 0.35)',
-                  whiteSpace: 'nowrap',
-                }}
-                title="Assisted KYC submitted — awaiting IRM verification"
-              >
-                <UserCheck size={12} /> Assisted Submitted
-              </span>
-            );
-          }
-
-          if (
-            status === 'Submitted' ||
-            status === 'Under Verification' ||
-            status === 'Completed'
-          ) {
-            return (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  padding: '4px 10px',
-                  borderRadius: 6,
-                  backgroundColor: 'rgba(99, 102, 241, 0.10)',
-                  color: '#6366f1',
-                  border: '1px solid rgba(99, 102, 241, 0.25)',
-                  whiteSpace: 'nowrap',
-                }}
-                title="Customer has submitted KYC form — awaiting IRM review"
-              >
-                <CheckCircle size={12} /> KYC Submitted
-              </span>
-            );
-          }
-
-          if (status === 'Assisted Draft') {
-            return (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  padding: '4px 10px',
-                  borderRadius: 6,
-                  backgroundColor: 'rgba(245, 158, 11, 0.10)',
-                  color: '#d97706',
-                  border: '1px solid rgba(245, 158, 11, 0.25)',
-                  whiteSpace: 'nowrap',
-                }}
-                title="Assisted KYC is in draft state"
-              >
-                <Clock size={12} /> Assisted Draft
-              </span>
-            );
-          }
-
-          if (['Link Sent', 'In Progress', 'Needs Correction', 'Rejected'].includes(status)) {
-            return (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  padding: '4px 10px',
-                  borderRadius: 6,
-                  backgroundColor: 'rgba(59, 130, 246, 0.10)',
-                  color: '#2563eb',
-                  border: '1px solid rgba(59, 130, 246, 0.25)',
-                  whiteSpace: 'nowrap',
-                }}
-                title={`Status: ${status}`}
-              >
-                <Send size={12} /> {status === 'Link Sent' ? 'Link Sent' : status}
-              </span>
-            );
-          }
-
-          return (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: 11,
-                fontWeight: 500,
-                padding: '4px 10px',
-                borderRadius: 6,
-                backgroundColor: 'rgba(107, 114, 128, 0.10)',
-                color: '#6b7280',
-                border: '1px solid rgba(107, 114, 128, 0.20)',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              Pending Submission
-            </span>
-          );
+          return <KycStatusPill status={status} />;
         }
 
         // IRM-verified: show prominent "Move to Opportunity" action button directly in the row
@@ -2795,25 +1680,10 @@ const GhlIrmKycView: React.FC = () => {
           status === 'Completed'
         ) {
           return (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: 11,
-                fontWeight: 600,
-                padding: '4px 10px',
-                borderRadius: 6,
-                backgroundColor: 'rgba(99, 102, 241, 0.10)',
-                color: '#6366f1',
-                border: '1px solid rgba(99, 102, 241, 0.25)',
-                whiteSpace: 'nowrap',
-              }}
-              title="Customer has submitted the KYC form — awaiting IRM review"
-            >
-              <CheckCircle size={12} />
-              KYC Submitted
-            </span>
+            <KycStatusPill
+              status={status}
+              titleOverride="Customer has submitted the KYC form — awaiting IRM review"
+            />
           );
         }
 
@@ -2943,7 +1813,7 @@ const GhlIrmKycView: React.FC = () => {
             onShowToast={msg => showToast(msg)}
             onEditKyc={isGhlAdmin || isVerified ? undefined : (d => handleCorrectKycDetails(d))}
             onAssistedKyc={isGhlAdmin || isVerified ? undefined : (d => startAssistedKycFlow(d))}
-            onCallInvestor={canPlaceCalls(user) ? d => initiateCall(d.customerName, d.phone || '', 'customer', d.customerId || d.id, undefined, 'kyc') : undefined}
+            onCallInvestor={canPlaceCalls(user) ? d => void initiateCall(d.customerName, d.phone || '', 'customer', d.customerId || d.id, undefined, 'kyc') : undefined}
             // Also available in menu as fallback (not available in Admin oversight mode)
             onAdvanceStage={!isGhlAdmin && isVerified ? d => { void handleAdvanceStage(d); } : undefined}
           />
@@ -2963,36 +1833,7 @@ const GhlIrmKycView: React.FC = () => {
   return (
     <div className="kyc-page-container">
       {/* Toast Notification */}
-      {toastMessage && (() => {
-        const isErr = isToastError(toastMessage);
-        return (
-          <div
-            style={{
-              position: 'fixed',
-              bottom: 24,
-              right: 24,
-              backgroundColor: isErr ? '#dc2626' : '#059669',
-              color: '#ffffff',
-              padding: '12px 20px',
-              borderRadius: 8,
-              border: isErr ? '1px solid #ef4444' : '1px solid #10b981',
-              boxShadow: isErr
-                ? '0 6px 20px rgba(220, 38, 38, 0.45)'
-                : '0 6px 20px rgba(5, 150, 105, 0.35)',
-              zIndex: 99999,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 14,
-              fontWeight: 600,
-              maxWidth: 500,
-            }}
-          >
-            {isErr ? <AlertCircle size={18} color="#ffffff" /> : <CheckCircle size={18} color="#ffffff" />}
-            <span>{toastMessage}</span>
-          </div>
-        );
-      })()}
+      <KycToast message={toastMessage} />
 
       {viewMode === 'profile' && selectedCustomerDeal ? (() => {
         const deal = selectedCustomerDeal;
@@ -3092,7 +1933,7 @@ const GhlIrmKycView: React.FC = () => {
                   <button
                     type="button"
                     className="kyc-glass-action-pill kyc-btn-call"
-                    onClick={() => initiateCall(deal.customerName, deal.phone || '', 'customer', deal.customerId || deal.id, undefined, 'kyc')}
+                    onClick={() => void initiateCall(deal.customerName, deal.phone || '', 'customer', deal.customerId || deal.id, undefined, 'kyc')}
                     title={`Initiate direct phone consultation with ${deal.customerName}`}
                   >
                     <Phone size={13} /> <span>Call Investor</span>
@@ -3230,14 +2071,7 @@ const GhlIrmKycView: React.FC = () => {
                           title="Verify PAN on Income Tax portal"
                           aria-label="Verify PAN on Income Tax portal"
                           onClick={() => {
-                            const rawPan = data.panNumber ? String(data.panNumber).trim() : '';
-                            if (rawPan && rawPan !== '—' && rawPan.toLowerCase() !== 'not specified' && rawPan.toLowerCase() !== 'not provided') {
-                              try {
-                                void navigator.clipboard.writeText(rawPan).catch(() => {});
-                                showToast('PAN copied. Paste it on the Income Tax portal.');
-                              } catch {}
-                            }
-                            window.open(EXTERNAL_VERIFICATION_LINKS.PAN, '_blank', 'noopener,noreferrer');
+                            copyPanAndOpenPortal(data.panNumber, showToast);
                           }}
                         >
                           <ExternalLink size={10} />
@@ -3469,14 +2303,7 @@ const GhlIrmKycView: React.FC = () => {
                           aria-label="Verify PAN on Income Tax portal"
                           onClick={(e) => {
                             e.stopPropagation();
-                            const rawPan = data.panNumber ? String(data.panNumber).trim() : '';
-                            if (rawPan && rawPan !== '—' && rawPan.toLowerCase() !== 'not specified' && rawPan.toLowerCase() !== 'not provided') {
-                              try {
-                                void navigator.clipboard.writeText(rawPan).catch(() => {});
-                                showToast('PAN copied. Paste it on the Income Tax portal.');
-                              } catch {}
-                            }
-                            window.open(EXTERNAL_VERIFICATION_LINKS.PAN, '_blank', 'noopener,noreferrer');
+                            copyPanAndOpenPortal(data.panNumber, showToast);
                           }}
                         >
                           <ShieldCheck size={12} /> <span>Verify PAN</span>
@@ -3642,115 +2469,90 @@ const GhlIrmKycView: React.FC = () => {
 
           {/* Executive KPI Metric Cards */}
           <div className="kyc-kpi-container">
-            <div
+            <button
+              type="button"
               className={`kyc-metric-card ${activeKpiFilter === 'all' ? 'active' : ''}`}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setActiveKpiFilter('all'); } }}
               onClick={() => setActiveKpiFilter('all')}
               title={activeKpiFilter === 'all' ? 'Showing all investors' : 'Click to show all investors'}
+              style={{ textAlign: 'left', font: 'inherit', color: 'inherit' }}
             >
-              <div className="kyc-metric-header">
+              <span className="kyc-metric-header">
                 <span className="kyc-metric-label">Total in KYC</span>
-                <div className="kyc-metric-icon kyc-metric-icon--blue">
+                <span className="kyc-metric-icon kyc-metric-icon--blue">
                   <Users size={16} />
-                </div>
-              </div>
-              <div className="kyc-metric-val">{totalKycInvestors}</div>
-              <div className="kyc-metric-subtext">
+                </span>
+              </span>
+              <span className="kyc-metric-val" style={{ display: 'block' }}>{totalKycInvestors}</span>
+              <span className="kyc-metric-subtext" style={{ display: 'block' }}>
                 {activeKpiFilter === 'all' ? 'Showing all investors' : 'Click to view all'}
-              </div>
-            </div>
+              </span>
+            </button>
 
-            <div
+            <button
+              type="button"
               className={`kyc-metric-card ${activeKpiFilter === 'awaiting' ? 'active' : ''}`}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setActiveKpiFilter(prev => prev === 'awaiting' ? 'all' : 'awaiting'); } }}
               onClick={() => setActiveKpiFilter(prev => prev === 'awaiting' ? 'all' : 'awaiting')}
               title={activeKpiFilter === 'awaiting' ? 'Click to reset filter' : 'Click to filter awaiting verification'}
+              style={{ textAlign: 'left', font: 'inherit', color: 'inherit' }}
             >
-              <div className="kyc-metric-header">
+              <span className="kyc-metric-header">
                 <span className="kyc-metric-label">Awaiting Verification</span>
-                <div className="kyc-metric-icon kyc-metric-icon--amber">
+                <span className="kyc-metric-icon kyc-metric-icon--amber">
                   <Clock size={16} />
-                </div>
-              </div>
-              <div className="kyc-metric-val">{awaitingVerificationCount}</div>
-              <div className="kyc-metric-subtext">
+                </span>
+              </span>
+              <span className="kyc-metric-val" style={{ display: 'block' }}>{awaitingVerificationCount}</span>
+              <span className="kyc-metric-subtext" style={{ display: 'block' }}>
                 {activeKpiFilter === 'awaiting' ? '● Filter active (Click to reset)' : 'Ready for compliance review'}
-              </div>
-            </div>
+              </span>
+            </button>
 
-            <div
+            <button
+              type="button"
               className={`kyc-metric-card ${activeKpiFilter === 'pending' ? 'active' : ''}`}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setActiveKpiFilter(prev => prev === 'pending' ? 'all' : 'pending'); } }}
               onClick={() => setActiveKpiFilter(prev => prev === 'pending' ? 'all' : 'pending')}
               title={activeKpiFilter === 'pending' ? 'Click to reset filter' : 'Click to filter pending submission'}
+              style={{ textAlign: 'left', font: 'inherit', color: 'inherit' }}
             >
-              <div className="kyc-metric-header">
+              <span className="kyc-metric-header">
                 <span className="kyc-metric-label">Pending Submission</span>
-                <div className="kyc-metric-icon kyc-metric-icon--purple">
+                <span className="kyc-metric-icon kyc-metric-icon--purple">
                   <Send size={16} />
-                </div>
-              </div>
-              <div className="kyc-metric-val">{pendingSubmissionCount}</div>
-              <div className="kyc-metric-subtext">
+                </span>
+              </span>
+              <span className="kyc-metric-val" style={{ display: 'block' }}>{pendingSubmissionCount}</span>
+              <span className="kyc-metric-subtext" style={{ display: 'block' }}>
                 {activeKpiFilter === 'pending' ? '● Filter active (Click to reset)' : 'Link sent or draft in progress'}
-              </div>
-            </div>
+              </span>
+            </button>
 
-            <div
+            <button
+              type="button"
               className={`kyc-metric-card ${activeKpiFilter === 'verified' ? 'active' : ''}`}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setActiveKpiFilter(prev => prev === 'verified' ? 'all' : 'verified'); } }}
               onClick={() => setActiveKpiFilter(prev => prev === 'verified' ? 'all' : 'verified')}
               title={activeKpiFilter === 'verified' ? 'Click to reset filter' : 'Click to filter verified & qualified'}
+              style={{ textAlign: 'left', font: 'inherit', color: 'inherit' }}
             >
-              <div className="kyc-metric-header">
+              <span className="kyc-metric-header">
                 <span className="kyc-metric-label">Verified &amp; Qualified</span>
-                <div className="kyc-metric-icon kyc-metric-icon--green">
+                <span className="kyc-metric-icon kyc-metric-icon--green">
                   <CheckCircle size={16} />
-                </div>
-              </div>
-              <div className="kyc-metric-val">{verifiedCount}</div>
-              <div className="kyc-metric-subtext">
+                </span>
+              </span>
+              <span className="kyc-metric-val" style={{ display: 'block' }}>{verifiedCount}</span>
+              <span className="kyc-metric-subtext" style={{ display: 'block' }}>
                 {activeKpiFilter === 'verified' ? '● Filter active (Click to reset)' : 'SEBI verified & cleared'}
-              </div>
-            </div>
+              </span>
+            </button>
           </div>
 
           {/* Inline Error Banner */}
-          {loadError && (
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '12px 16px',
-              marginBottom: 16,
-              borderRadius: 8,
-              backgroundColor: 'rgba(239, 68, 68, 0.1)',
-              border: '1px solid rgba(239, 68, 68, 0.25)',
-              color: '#ef4444',
-              fontSize: 13,
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <AlertCircle size={16} />
-                <span>Failed to load KYC data from server. Please check your connection or try again.</span>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => void loadData()}
-                style={{ borderColor: '#ef4444', color: '#ef4444' }}
-              >
-                Retry
-              </button>
-            </div>
-          )}
+          <ErrorAlertBanner
+            message={loadError ? 'Failed to load KYC data from server. Please check your connection or try again.' : null}
+            showIcon={true}
+            onRetry={() => void loadData()}
+            style={{ fontSize: 13, border: '1px solid rgba(239, 68, 68, 0.25)' }}
+          />
 
           {/* Live Sync Warning Banner */}
           {kycSyncWarning && !loadError && (
@@ -4637,7 +3439,7 @@ const GhlIrmKycView: React.FC = () => {
 
                 {/* Optional Nominee Toggle */}
                 <div style={{ marginBottom: 16, padding: '12px 14px', borderRadius: 8, background: 'var(--bg-secondary, #f8fafc)', border: '1px solid var(--border-color, #e2e8f0)' }}>
-                  <label className="kyc-checkbox-label" htmlFor="kyc-has-nominee" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
+                  <label className="kyc-checkbox-label" htmlFor="kyc-has-nominee" aria-label="Register Nominee(s) for this Investment Account" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
                     <input
                       id="kyc-has-nominee"
                       type="checkbox"
@@ -4869,7 +3671,7 @@ const GhlIrmKycView: React.FC = () => {
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={handleContinue}
+                    onClick={() => void handleContinue()}
                     disabled={isStepSaving}
                     style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
                   >
@@ -4903,391 +3705,18 @@ const GhlIrmKycView: React.FC = () => {
 
       {/* KYC Dossier Modal (Preview / SEBI checklist) */}
       {selectedDealForDetail && (
-        <Modal
+        <KycDossierModal
+          deal={selectedDealForDetail}
           isOpen={!!selectedDealForDetail}
           onClose={() => setSelectedDealForDetail(null)}
-          title={`KYC Dossier: ${selectedDealForDetail.customerName}`}
-          subtitle={`SEBI Compliance & Investor Mandate Verification • ID: ${selectedDealForDetail.id}`}
-          maxWidth={640}
-          footer={
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setSelectedDealForDetail(null)}
-              >
-                Close
-              </button>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => {
-                    const d = selectedDealForDetail;
-                    setSelectedDealForDetail(null);
-                    startKycFlow(d);
-                  }}
-                >
-                  Open 5-Step KYC Form
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void handleAdvanceStage(selectedDealForDetail)}
-                >
-                  Confirm KYC & Advance to Opportunity <ArrowRight size={14} style={{ marginLeft: 6 }} />
-                </button>
-              </div>
-            </div>
-          }
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* Overview Card */}
-            <div style={{ padding: 14, background: 'var(--bg-surface-hover)', borderRadius: 8, border: '1px solid var(--border-base)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>{selectedDealForDetail.customerName}</h3>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{selectedDealForDetail.title}</div>
-                </div>
-                {getDealKycStatus(selectedDealForDetail)}
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12, color: 'var(--text-secondary)' }}>
-                <div><strong>Phone:</strong> {selectedDealForDetail.phone || '—'}</div>
-                <div><strong>Email:</strong> {selectedDealForDetail.email || '—'}</div>
-                <div><strong>City:</strong> {selectedDealForDetail.location || '—'}</div>
-                <div><strong>Investment Size:</strong> <span style={{ color: '#10b981', fontWeight: 700 }}>{selectedDealForDetail.investmentRange || formatCurrency(selectedDealForDetail.value)}</span></div>
-              </div>
-            </div>
-
-            {/* Checklist */}
-            <h4 style={{ margin: '4px 0 0 0', fontSize: 13, textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-muted)' }}>
-              KYC & Compliance Checklist
-            </h4>
-
-            <div className="kyc-detail-grid">
-              <div className="kyc-doc-card">
-                <div className="kyc-doc-title">
-                  <span>PAN Verification</span>
-                  <span className="kyc-badge-verified">Verified</span>
-                </div>
-                <div className="kyc-doc-desc">Income Tax Department NSDL API instant match. Valid PAN.</div>
-              </div>
-
-              <div className="kyc-doc-card">
-                <div className="kyc-doc-title">
-                  <span>CKYC Status</span>
-                  <span className="kyc-badge-verified">Validated</span>
-                </div>
-                <div className="kyc-doc-desc">CKYC-IN Registry: 14-digit CKYC record retrieved and certified.</div>
-              </div>
-
-              <div className="kyc-doc-card">
-                <div className="kyc-doc-title">
-                  <span>AIF Ticket Size Eligibility</span>
-                  <span className="kyc-badge-verified">Passed</span>
-                </div>
-                <div className="kyc-doc-desc">SEBI Cat-II AIF minimum ticket requirement (≥ ₹1 Cr) validated.</div>
-              </div>
-
-              <div className="kyc-doc-card">
-                <div className="kyc-doc-title">
-                  <span>Address & Bank Verification</span>
-                  <span className="kyc-badge-verified">Completed</span>
-                </div>
-                <div className="kyc-doc-desc">Aadhaar Offline XML and penny-drop bank account verification verified.</div>
-              </div>
-            </div>
-          </div>
-        </Modal>
-      )}
-
-      {/* Quick Section Edit Modal (Personal Details / Address & Identity) */}
-      {editingSection && selectedCustomerDeal && (
-        <Modal
-          isOpen={!!editingSection}
-          onClose={() => setEditingSection(null)}
-          title={editingSection === 'personal' ? 'Edit Personal Details' : 'Edit Address & Identity'}
-          subtitle={`Investor: ${selectedCustomerDeal.customerName} • GHL ID: ${getGhlId(selectedCustomerDeal)}`}
-          maxWidth={680}
-          footer={
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setEditingSection(null)}
-              >
-                Cancel
-              </button>
-              <div style={{ display: 'flex', gap: 10 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}
-                  onClick={() => {
-                    const targetStep = editingSection === 'personal' ? 1 : 2;
-                    setEditingSection(null);
-                    startKycFlow(selectedCustomerDeal, targetStep);
-                  }}
-                >
-                  <FileText size={13} /> Open Full KYC Step ({editingSection === 'personal' ? '1' : '2'})
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={handleSaveSectionEdit}
-                >
-                  Save Changes
-                </button>
-              </div>
-            </div>
-          }
-        >
-          {editingSection === 'personal' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-profile-fullname">Full Name *</label>
-                  <input
-                    id="kyc-edit-profile-fullname"
-                    type="text"
-                    className="form-input"
-                    value={sectionFormData.investorName || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, investorName: e.target.value })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-profile-email">Email</label>
-                  <input
-                    id="kyc-edit-profile-email"
-                    type="email"
-                    className="form-input"
-                    value={sectionFormData.email || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, email: e.target.value })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-profile-phone">Phone</label>
-                  <input
-                    id="kyc-edit-profile-phone"
-                    type="text"
-                    className="form-input"
-                    value={sectionFormData.phone || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, phone: e.target.value })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-profile-pan">PAN Number</label>
-                  <input
-                    id="kyc-edit-profile-pan"
-                    type="text"
-                    className="form-input"
-                    maxLength={10}
-                    placeholder="e.g. ABCDE1234F"
-                    value={sectionFormData.panNumber || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, panNumber: e.target.value.toUpperCase() })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-profile-city">City</label>
-                  <input
-                    id="kyc-edit-profile-city"
-                    type="text"
-                    className="form-input"
-                    value={sectionFormData.city || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, city: e.target.value })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-profile-dob">Date of Birth</label>
-                  <input
-                    id="kyc-edit-profile-dob"
-                    type="date"
-                    min="1900-01-01"
-                    max={todayDateString}
-                    className="form-input"
-                    value={sanitizeDobString(sectionFormData.dob || '')}
-                    onChange={e => setSectionFormData({ ...sectionFormData, dob: sanitizeDobString(e.target.value) })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-profile-occupation">Occupation</label>
-                  <input
-                    id="kyc-edit-profile-occupation"
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. Business Owner / Executive"
-                    value={sectionFormData.occupation || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, occupation: e.target.value })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-profile-gender">Gender</label>
-                  <select
-                    id="kyc-edit-profile-gender"
-                    className="form-select"
-                    value={sectionFormData.gender || 'Male'}
-                    onChange={e => setSectionFormData({ ...sectionFormData, gender: e.target.value })}
-                  >
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-profile-investor-type">Investor Type</label>
-                  <select
-                    id="kyc-edit-profile-investor-type"
-                    className="form-select"
-                    value={sectionFormData.investorType || 'Individual / Retail HNW'}
-                    onChange={e => setSectionFormData({ ...sectionFormData, investorType: e.target.value })}
-                  >
-                    <option value="Individual / Retail HNW">Individual / Retail HNW</option>
-                    <option value="HUF (Hindu Undivided Family)">HUF (Hindu Undivided Family)</option>
-                    <option value="Corporate / Private Ltd">Corporate / Private Ltd</option>
-                    <option value="Partnership / LLP">Partnership / LLP</option>
-                    <option value="Family Office / AIF">Family Office / AIF</option>
-                    <option value="Trust / Society">Trust / Society</option>
-                  </select>
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-profile-resident-type">Resident Type</label>
-                  <select
-                    id="kyc-edit-profile-resident-type"
-                    className="form-select"
-                    value={sectionFormData.residentType || 'Resident Indian (RI)'}
-                    onChange={e => setSectionFormData({ ...sectionFormData, residentType: e.target.value })}
-                  >
-                    <option value="Resident Indian (RI)">Resident Indian (RI)</option>
-                    <option value="Non-Resident Indian (NRI)">Non-Resident Indian (NRI)</option>
-                    <option value="Overseas Citizen of India (OCI)">Overseas Citizen of India (OCI)</option>
-                    <option value="Person of Indian Origin (PIO)">Person of Indian Origin (PIO)</option>
-                    <option value="Foreign National">Foreign National</option>
-                  </select>
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-profile-preferred-asset">Preferred Asset Class</label>
-                  <select
-                    id="kyc-edit-profile-preferred-asset"
-                    className="form-select"
-                    value={sectionFormData.preferredAssetClass || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, preferredAssetClass: e.target.value })}
-                  >
-                    <option value="">— Select Preferred Asset Class —</option>
-                    <option value="CO-AIF">CO-AIF</option>
-                    <option value="AIF">AIF</option>
-                  </select>
-                  <label htmlFor="kyc-edit-profile-asset-confirmed" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12, color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                    <input
-                      id="kyc-edit-profile-asset-confirmed"
-                      type="checkbox"
-                      checked={sectionFormData.preferredAssetClassConfirmed === true}
-                      onChange={e => setSectionFormData({ ...sectionFormData, preferredAssetClassConfirmed: e.target.checked })}
-                    />
-                    Confirmed by investor
-                  </label>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-doc-name">Name on Document</label>
-                  <input
-                    id="kyc-edit-doc-name"
-                    type="text"
-                    className="form-input"
-                    value={sectionFormData.nameAsPerPan || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, nameAsPerPan: e.target.value })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-doc-father-name">Father's Name</label>
-                  <input
-                    id="kyc-edit-doc-father-name"
-                    type="text"
-                    className="form-input"
-                    value={sectionFormData.fatherName || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, fatherName: e.target.value })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-doc-aadhaar">Aadhaar Number</label>
-                  <input
-                    id="kyc-edit-doc-aadhaar"
-                    type="text"
-                    className="form-input"
-                    maxLength={14}
-                    placeholder="12-digit Aadhaar"
-                    value={sectionFormData.aadhaarNumber || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, aadhaarNumber: e.target.value })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-doc-city">City</label>
-                  <input
-                    id="kyc-edit-doc-city"
-                    type="text"
-                    className="form-input"
-                    value={sectionFormData.city || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, city: e.target.value })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-doc-state">State</label>
-                  <input
-                    id="kyc-edit-doc-state"
-                    type="text"
-                    className="form-input"
-                    value={sectionFormData.state || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, state: e.target.value })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-doc-pincode">Pincode</label>
-                  <input
-                    id="kyc-edit-doc-pincode"
-                    type="text"
-                    className="form-input"
-                    maxLength={6}
-                    value={sectionFormData.pincode || ''}
-                    onChange={e => setSectionFormData({ ...sectionFormData, pincode: e.target.value })}
-                  />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" htmlFor="kyc-edit-doc-country">Country</label>
-                  <input
-                    id="kyc-edit-doc-country"
-                    type="text"
-                    className="form-input"
-                    value={sectionFormData.country || 'India'}
-                    onChange={e => setSectionFormData({ ...sectionFormData, country: e.target.value })}
-                  />
-                </div>
-              </div>
-              <div className="form-group" style={{ margin: 0 }}>
-                <label className="form-label" htmlFor="kyc-edit-doc-address">Permanent Address</label>
-                <textarea
-                  id="kyc-edit-doc-address"
-                  className="form-textarea"
-                  rows={2}
-                  value={sectionFormData.address || ''}
-                  onChange={e => setSectionFormData({ ...sectionFormData, address: e.target.value })}
-                />
-              </div>
-              <div className="form-group" style={{ margin: 0 }}>
-                <label className="form-label" htmlFor="kyc-edit-doc-courier">Courier Address</label>
-                <textarea
-                  id="kyc-edit-doc-courier"
-                  className="form-textarea"
-                  rows={2}
-                  value={sectionFormData.courierAddress || ''}
-                  onChange={e => setSectionFormData({ ...sectionFormData, courierAddress: e.target.value })}
-                />
-              </div>
-            </div>
-          )}
-        </Modal>
+          onAdvanceStage={handleAdvanceStage}
+          onOpenKycForm={(d) => {
+            setSelectedDealForDetail(null);
+            startKycFlow(d);
+          }}
+          statusBadge={getDealKycStatus(selectedDealForDetail)}
+          formatCurrency={formatCurrency}
+        />
       )}
 
       {/* Send Customer KYC Link Modal */}
@@ -5342,7 +3771,7 @@ const GhlIrmKycView: React.FC = () => {
                 gap: 6,
               }}
               disabled={!customerConsentChecked}
-              onClick={handleConfirmAssistedSubmit}
+              onClick={() => void handleConfirmAssistedSubmit()}
             >
               <CheckCircle size={15} /> Confirm &amp; Submit for Verification
             </button>
@@ -5493,7 +3922,11 @@ const OriginalKYCView: React.FC = () => {
 
   const loadData = () => {
     const allDeals = storageService.getDeals(tenant?.id);
-    setDeals(allDeals.filter(d => d.stage === 'qualified_investor'));
+    const kycDeals = allDeals.filter(d => d.stage === 'qualified_investor');
+    setDeals(kycDeals);
+    const uid = user?.id ? String(user.id) : (user?.email ? user.email.toLowerCase().trim() : '');
+    const tenantId = tenant?.id || tenant?.slug || 'ghl';
+    markRouteSeen(tenantId, uid, 'kyc', kycDeals, (d: any) => String(d.id || d.dealId || d.customerId));
   };
 
   useEffect(() => {
@@ -5518,21 +3951,8 @@ const OriginalKYCView: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const getDaysInStage = (deal: Deal) => {
-    const timestamp = deal.stageEnteredAt || deal.createdAt;
-    if (!timestamp) return 0;
-    const time = new Date(timestamp).getTime();
-    if (Number.isNaN(time)) return 0;
-    const diffMs = new Date().getTime() - time;
-    const days = Math.trunc(diffMs / (1000 * 60 * 60 * 24));
-    return Math.max(0, days);
-  };
-
-  const formatCurrency = (val: number) => {
-    if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
-    if (val >= 100000) return `₹${(val / 100000).toFixed(1)} L`;
-    return `₹${val.toLocaleString('en-IN')}`;
-  };
+  const getDaysInStage = (deal: Deal) => getDealDaysInStage(deal);
+  const formatCurrency = (val: number) => formatKycCurrency(val);
 
   const handleAdvanceStage = (deal: Deal) => {
     const updatedDeal: Deal = {
@@ -5565,15 +3985,12 @@ const OriginalKYCView: React.FC = () => {
   };
 
   const agentOptions = useMemo(() => {
-    return Array.from(new Set(deals.map(d => d.assignedAgentName).filter(Boolean)))
-      .sort((a, b) => String(a).localeCompare(String(b)))
-      .map(name => ({ value: name, label: name }));
+    return buildOriginalKycAgentOptions(deals);
   }, [deals]);
 
-  const filteredDeals = deals.filter(deal => {
-    if (agentFilter !== 'All' && deal.assignedAgentName !== agentFilter) return false;
-    return true;
-  });
+  const filteredDeals = useMemo(() => {
+    return filterOriginalKycDeals(deals, { agentFilter });
+  }, [deals, agentFilter]);
 
   const columns: Column<Deal>[] = [
     {
@@ -5631,9 +4048,7 @@ const OriginalKYCView: React.FC = () => {
             {val}
           </span>
         ) : (
-          <span className="kyc-not-specified-badge">
-            Not Specified
-          </span>
+          <NotSpecifiedBadge />
         );
       },
     },
@@ -5643,16 +4058,7 @@ const OriginalKYCView: React.FC = () => {
       sortable: true,
       render: deal => {
         const val = resolveCustomerInvestmentAmount(deal, storageService.getLeads(tenant?.id), storageService.getCustomers(tenant?.id));
-        const isSpecified = val && val !== '—' && val.trim() !== '' && val.toLowerCase() !== 'not specified';
-        return isSpecified ? (
-          <span style={{ color: '#10b981', fontWeight: 800, fontSize: 13 }}>
-            {val}
-          </span>
-        ) : (
-          <span className="kyc-not-specified-badge">
-            Not Specified
-          </span>
-        );
+        return <SpecifiedValueBadge value={val} style={{ color: '#10b981', fontWeight: 800, fontSize: 13 }} />;
       },
     },
     {
@@ -5660,16 +4066,7 @@ const OriginalKYCView: React.FC = () => {
       header: 'Preferred Asset Class',
       render: deal => {
         const pref = resolvePreferredAssetClass(deal, storageService.getLeads(tenant?.id), storageService.getCustomers(tenant?.id));
-        const isSpecified = pref && pref !== '—' && pref.trim() !== '' && pref.toLowerCase() !== 'not specified';
-        return isSpecified ? (
-          <span className="kyc-pref-badge">
-            {pref}
-          </span>
-        ) : (
-          <span className="kyc-not-specified-badge">
-            Not Specified
-          </span>
-        );
+        return <PreferredAssetBadge preferredAssetClass={pref} />;
       },
     },
     {
@@ -5712,7 +4109,7 @@ const OriginalKYCView: React.FC = () => {
               type="button"
               className="btn btn-sm btn-ghost btn-icon"
               title={`Call ${deal.customerName}`}
-              onClick={() => initiateCall(deal.customerName, deal.phone || '', 'customer', deal.customerId || deal.id, undefined, 'kyc')}
+              onClick={() => void initiateCall(deal.customerName, deal.phone || '', 'customer', deal.customerId || deal.id, undefined, 'kyc')}
             >
               <Phone size={14} color="#059669" />
             </button>
@@ -5741,7 +4138,7 @@ const OriginalKYCView: React.FC = () => {
           {
             label: 'Call Investor',
             icon: <Phone size={14} color="#059669" style={{ marginRight: 6 }} />,
-            onClick: (deal: Deal) => initiateCall(deal.customerName, deal.phone || '', 'customer', deal.customerId || deal.id, undefined, 'kyc'),
+            onClick: (deal: Deal) => void initiateCall(deal.customerName, deal.phone || '', 'customer', deal.customerId || deal.id, undefined, 'kyc'),
           },
         ]
       : []),
@@ -5755,36 +4152,7 @@ const OriginalKYCView: React.FC = () => {
   return (
     <div className="kyc-page-container">
       {/* Toast Notification */}
-      {toastMessage && (() => {
-        const isErr = isToastError(toastMessage);
-        return (
-          <div
-            style={{
-              position: 'fixed',
-              bottom: 24,
-              right: 24,
-              backgroundColor: isErr ? '#dc2626' : '#059669',
-              color: '#ffffff',
-              padding: '12px 20px',
-              borderRadius: 8,
-              border: isErr ? '1px solid #ef4444' : '1px solid #10b981',
-              boxShadow: isErr
-                ? '0 6px 20px rgba(220, 38, 38, 0.45)'
-                : '0 6px 20px rgba(5, 150, 105, 0.35)',
-              zIndex: 99999,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 14,
-              fontWeight: 600,
-              maxWidth: 500,
-            }}
-          >
-            {isErr ? <AlertCircle size={18} color="#ffffff" /> : <CheckCircle size={18} color="#ffffff" />}
-            <span>{toastMessage}</span>
-          </div>
-        );
-      })()}
+      <KycToast message={toastMessage} />
 
       {/* Header */}
       <div className="page-header" style={{ marginBottom: 20 }}>
@@ -5834,91 +4202,18 @@ const OriginalKYCView: React.FC = () => {
 
       {/* KYC Dossier Modal */}
       {selectedDealForDetail && (
-        <Modal
+        <KycDossierModal
+          deal={selectedDealForDetail}
           isOpen={!!selectedDealForDetail}
           onClose={() => setSelectedDealForDetail(null)}
-          title={`KYC Dossier: ${selectedDealForDetail.customerName}`}
-          subtitle={`SEBI Compliance & Investor Mandate Verification • ID: ${selectedDealForDetail.id}`}
-          maxWidth={640}
-          footer={
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setSelectedDealForDetail(null)}
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void handleAdvanceStage(selectedDealForDetail)}
-              >
-                Confirm KYC & Advance to Opportunity <ArrowRight size={14} style={{ marginLeft: 6 }} />
-              </button>
-            </div>
+          onAdvanceStage={handleAdvanceStage}
+          statusBadge={
+            <span className="kyc-badge-verified">
+              <ShieldCheck size={13} /> Verified & Eligible
+            </span>
           }
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* Overview Card */}
-            <div style={{ padding: 14, background: 'var(--bg-surface-hover)', borderRadius: 8, border: '1px solid var(--border-base)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>{selectedDealForDetail.customerName}</h3>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{selectedDealForDetail.title}</div>
-                </div>
-                <span className="kyc-badge-verified">
-                  <ShieldCheck size={13} /> Verified & Eligible
-                </span>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12, color: 'var(--text-secondary)' }}>
-                <div><strong>Phone:</strong> {selectedDealForDetail.phone || '—'}</div>
-                <div><strong>Email:</strong> {selectedDealForDetail.email || '—'}</div>
-                <div><strong>City:</strong> {selectedDealForDetail.location || '—'}</div>
-                <div><strong>Investment Size:</strong> <span style={{ color: '#10b981', fontWeight: 700 }}>{selectedDealForDetail.investmentRange || formatCurrency(selectedDealForDetail.value)}</span></div>
-              </div>
-            </div>
-
-            {/* Checklist */}
-            <h4 style={{ margin: '4px 0 0 0', fontSize: 13, textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-muted)' }}>
-              KYC & Compliance Checklist
-            </h4>
-
-            <div className="kyc-detail-grid">
-              <div className="kyc-doc-card">
-                <div className="kyc-doc-title">
-                  <span>PAN Verification</span>
-                  <span className="kyc-badge-verified">Verified</span>
-                </div>
-                <div className="kyc-doc-desc">Income Tax Department NSDL API instant match. Valid PAN.</div>
-              </div>
-
-              <div className="kyc-doc-card">
-                <div className="kyc-doc-title">
-                  <span>CKYC Status</span>
-                  <span className="kyc-badge-verified">Validated</span>
-                </div>
-                <div className="kyc-doc-desc">CKYC-IN Registry: 14-digit CKYC record retrieved and certified.</div>
-              </div>
-
-              <div className="kyc-doc-card">
-                <div className="kyc-doc-title">
-                  <span>AIF Ticket Size Eligibility</span>
-                  <span className="kyc-badge-verified">Passed</span>
-                </div>
-                <div className="kyc-doc-desc">SEBI Cat-II AIF minimum ticket requirement (≥ ₹1 Cr) validated.</div>
-              </div>
-
-              <div className="kyc-doc-card">
-                <div className="kyc-doc-title">
-                  <span>Address & Bank Verification</span>
-                  <span className="kyc-badge-verified">Completed</span>
-                </div>
-                <div className="kyc-doc-desc">Aadhaar Offline XML and penny-drop bank account verification verified.</div>
-              </div>
-            </div>
-          </div>
-        </Modal>
+          formatCurrency={formatCurrency}
+        />
       )}
       
 
