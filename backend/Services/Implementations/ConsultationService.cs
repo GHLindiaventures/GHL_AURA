@@ -550,4 +550,26 @@ public class ConsultationService : IConsultationService
 
         return ApiResponse<List<IrmUserDto>>.SuccessResult(companyIrms, "Active IRMs retrieved successfully.");
     }
+
+    /// <summary>Active sales executives of the caller's company (for an IRM to bring an agent into a live call).</summary>
+    public async Task<ApiResponse<List<IrmUserDto>>> GetCompanyAgentsAsync(CancellationToken ct = default)
+    {
+        var companyId = _currentUser.RequireCompanyId();
+        var agents = await _context.Users
+            .AsNoTracking()
+            .Include(u => u.Role)
+            .Where(u => u.CompanyId == companyId && u.Status == UserStatus.Active && u.Role != null && u.Role.Code == "sales_executive")
+            .OrderBy(u => u.Name)
+            .Select(u => new IrmUserDto
+            {
+                Id = u.Id,
+                Name = u.Name,
+                Email = u.Email,
+                Phone = u.Phone,
+                Status = "Available",
+                Specialization = "Sales Executive"
+            })
+            .ToListAsync(ct);
+        return ApiResponse<List<IrmUserDto>>.SuccessResult(agents, "Active agents retrieved successfully.");
+    }
 }

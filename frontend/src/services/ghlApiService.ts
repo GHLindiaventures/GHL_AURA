@@ -1733,6 +1733,19 @@ export async function moveIrmPipelineCard(cardId: number, targetStageId: string)
   }
 }
 
+/** Active sales executives of the signed-in user's company (for an IRM to connect an agent into a live call). */
+export async function getCompanyAgents(): Promise<Array<{ id: string; name: string }>> {
+  try {
+    const res = await apiClient.get<ApiResponse<any[]>>('/sales-executive/consultations/agents');
+    if (res && res.success && Array.isArray(res.data)) {
+      return res.data.map(u => ({ id: String(u.id), name: u.name }));
+    }
+  } catch (err) {
+    console.warn('[ghlApiService] getCompanyAgents failed:', err);
+  }
+  return [];
+}
+
 export async function getCompanyIrms(companyId?: string): Promise<IrmProfile[]> {
   try {
     const res = await apiClient.get<ApiResponse<any[]>>('/sales-executive/consultations/irms');

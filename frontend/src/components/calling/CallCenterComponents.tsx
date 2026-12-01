@@ -80,7 +80,7 @@ import { useCall, AgentAvailability } from '../../context/CallContext';
 import { useAuth } from '../../context/AuthContext';
 import { CallDisposition, Lead, Consultation, CallRecord } from '../../types';
 import { messagingService } from '../../services/messagingService';
-import { logCall, saveConsultation, sendCustomerMessage, getMessagingChannels, MessagingChannelStatus } from '../../services/ghlApiService';
+import { logCall, saveConsultation, sendCustomerMessage, getMessagingChannels, getCompanyAgents, MessagingChannelStatus } from '../../services/ghlApiService';
 import { Modal } from '../common/Modal';
 import { Drawer } from '../common/Drawer';
 import { DocumentUploader } from '../common/DocumentUploader';
@@ -278,6 +278,15 @@ export const InCallBar: React.FC = () => {
 
   const isIrm = user?.role?.code === 'irm';
 
+  // Agents an IRM can bring into the call: loaded from the server (the browser cache of users can be empty).
+  const [apiAgents, setApiAgents] = useState<Array<{ id: string; name: string }>>([]);
+  useEffect(() => {
+    if (!isIrm) return;
+    let cancelled = false;
+    getCompanyAgents().then(list => { if (!cancelled) setApiAgents(list); });
+    return () => { cancelled = true; };
+  }, [isIrm, tenant?.id]);
+
   // Look up the full lead record to find who previously handled this contact
   const matchedLead = activeCall?.matchedRecord?.type === 'lead'
     ? storageService.getLeads(tenant?.id).find((l: Lead) => l.id === activeCall.matchedRecord?.id)
@@ -288,7 +297,8 @@ export const InCallBar: React.FC = () => {
 
   const connectOptions = isIrm
     ? (() => {
-      const base = storageService.getAgents(tenant?.id).map((a: { id: string | number; name: string }) => ({ name: a.name, status: 'Available' as const }));
+      const source: Array<{ id: string | number; name: string }> = apiAgents.length > 0 ? apiAgents : storageService.getAgents(tenant?.id);
+      const base = source.map((a: { id: string | number; name: string }) => ({ name: a.name, status: 'Available' as const }));
       if (!previousAgentName) return base;
       // Move the previously-assigned agent to the top of the list as the default
       const rest = base.filter((a: { name: string }) => a.name !== previousAgentName);

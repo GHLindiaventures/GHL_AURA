@@ -102,6 +102,13 @@ public class SalesExecutiveConsultationsController : ControllerBase
     /// <summary>
     /// Get list of active IRMs (Investment Relationship Managers) in the company for live call connection and consultation.
     /// </summary>
+    [HttpGet("agents")]
+    public async Task<ActionResult<ApiResponse<List<IrmUserDto>>>> GetAgents(CancellationToken ct = default)
+    {
+        var result = await _consultationService.GetCompanyAgentsAsync(ct);
+        return Ok(result);
+    }
+
     [HttpGet("irms")]
     public async Task<ActionResult<ApiResponse<List<IrmUserDto>>>> GetIrms(CancellationToken ct = default)
     {
