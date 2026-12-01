@@ -144,7 +144,10 @@ public class AuthService : IAuthService
 
             try
             {
-                await ForgotPasswordAsync(new ForgotPasswordDto { Email = user.Email }, cancellationToken);
+                // Do not let a slow / blocked mail server hold the sign-in request open (hosts such as Render's free tier
+                // block outbound SMTP, which would otherwise surface as a client-side network timeout).
+                await ForgotPasswordAsync(new ForgotPasswordDto { Email = user.Email }, cancellationToken)
+                    .WaitAsync(TimeSpan.FromSeconds(8), cancellationToken);
             }
             catch (Exception ex)
             {
