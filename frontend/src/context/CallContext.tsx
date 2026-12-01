@@ -60,6 +60,24 @@ interface ActiveCall {
   errorMessage?: string;
 }
 
+/**
+ * Creates a lead from a call, but a "this contact already exists" answer from the server is not a failure of the
+ * call wrap-up: the call record is already saved, so just carry on with the existing lead.
+ */
+const saveLeadIgnoringDuplicate = async (lead: Lead) => {
+  try {
+    return await apiSaveLead(lead);
+  } catch (e: any) {
+    const errs: unknown = e?.errors;
+    const isDuplicate = Array.isArray(errs) && errs.some(x => typeof x === 'string' && x.startsWith('DUPLICATE'));
+    if (isDuplicate) {
+      console.warn('[CallContext] Contact already exists, not creating a duplicate lead:', e?.message);
+      return undefined;
+    }
+    throw e;
+  }
+};
+
 interface CallContextType {
   availability: AgentAvailability;
   setAvailability: (status: AgentAvailability) => void;
@@ -957,7 +975,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
               notes: notes || '',
               customFields: {},
             };
-            await apiSaveLead(newLead);
+            await saveLeadIgnoringDuplicate(newLead);
             storageService.saveLead(newLead);
           }
 
@@ -1023,7 +1041,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             notes: '',
             customFields: { dispositionReason: reasonText },
           };
-          await apiSaveLead(newLead);
+          await saveLeadIgnoringDuplicate(newLead);
           storageService.saveLead(newLead);
         }
 
@@ -1065,7 +1083,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             notes: '',
             customFields: { dispositionReason: reasonText },
           };
-          await apiSaveLead(newLead);
+          await saveLeadIgnoringDuplicate(newLead);
           storageService.saveLead(newLead);
         }
 
@@ -1219,7 +1237,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
               notes: notes || '',
               customFields: {},
             };
-            await apiSaveLead(newLead);
+            await saveLeadIgnoringDuplicate(newLead);
             storageService.saveLead(newLead);
           }
 
