@@ -1264,7 +1264,9 @@ export const DispositionModal: React.FC = () => {
         return c;
       }));
     }).catch(console.error);
-  }, [lastCallRecord?.id, lastCallRecord?.matchedRecord?.type, lastCallRecord?.sourceFollowupId, lastCallRecord?.callModule, (lastCallRecord as any)?.isFromOther, user?.role?.code, tenant?.id]);
+  // Only a NEW call resets the form. Re-running this on every context refresh would overwrite the outcome / notes the agent is typing.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastCallRecord?.id]);
 
   if (!showDispositionModal || !lastCallRecord) return null;
 
