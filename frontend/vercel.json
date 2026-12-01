@@ -7,11 +7,11 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://YOUR-BACKEND.onrender.com/api/:path*"
+      "destination": "https://ghl-aura.onrender.com/api/:path*"
     },
     {
       "source": "/uploads/:path*",
-      "destination": "https://YOUR-BACKEND.onrender.com/uploads/:path*"
+      "destination": "https://ghl-aura.onrender.com/uploads/:path*"
     },
     {
       "source": "/((?!api/|uploads/|assets/).*)",
