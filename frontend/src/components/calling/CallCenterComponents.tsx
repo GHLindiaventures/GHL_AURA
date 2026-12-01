@@ -161,7 +161,7 @@ export const AgentAvailabilityToggle: React.FC = () => {
 
 // --- Global Incoming Call Popup ---
 export const IncomingCallPopup: React.FC = () => {
-  const { activeCall, acceptCall, rejectCall } = useCall();
+  const { activeCall, acceptCall, rejectCall, canDeclineCall } = useCall();
   const [popupPosition, setPopupPosition] = useState<PopupPosition>(() => getPopupPosition());
 
   useEffect(() => {
@@ -228,12 +228,14 @@ export const IncomingCallPopup: React.FC = () => {
         )}
 
         <div className="incoming-call-actions">
-          <button
-            className="btn btn-danger"
-            onClick={rejectCall}
-          >
-            <PhoneOff size={16} /> Decline
-          </button>
+          {canDeclineCall && (
+            <button
+              className="btn btn-danger"
+              onClick={rejectCall}
+            >
+              <PhoneOff size={16} /> Decline
+            </button>
+          )}
           <button
             className="btn btn-primary incoming-call-btn-accept"
             onClick={acceptCall}

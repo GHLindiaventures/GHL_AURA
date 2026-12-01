@@ -848,6 +848,11 @@ using (var scope = app.Services.CreateScope())
                     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'notifications') THEN
                         ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""LeadId"" integer;
                         ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""CustomerId"" integer;
+                        ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""Priority"" character varying(30) NOT NULL DEFAULT 'normal';
+                        ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""Link"" character varying(500);
+                        ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""SenderName"" character varying(200);
+                        ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""BroadcastId"" character varying(64);
+                        ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""TargetLabel"" character varying(200);
                     END IF;
 
                     -- 10. Add helpful indexes

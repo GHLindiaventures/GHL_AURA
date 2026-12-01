@@ -152,6 +152,13 @@ class SignalRService {
         this.emit('ChatMessageRead', { conversationId, userId, messageId });
       });
 
+      this.connection.on('NotificationReceived', (notification: any) => {
+        this.emit('NotificationReceived', notification);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('nexus_notifications_updated'));
+        }
+      });
+
       this.connection.onreconnecting((error?: Error) => {
         console.warn('SignalR reconnecting...', error);
         this.emit('reconnecting', error);

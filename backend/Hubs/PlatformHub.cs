@@ -25,6 +25,7 @@ public interface IPlatformHubClient
     Task ChatUserTyping(string conversationId, int userId, string userName, bool isTyping);
     Task ChatConversationUpdated(string conversationId);
     Task ChatMessageRead(string conversationId, int userId, string messageId);
+    Task NotificationReceived(object notification);
 }
 
 [Authorize]

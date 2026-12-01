@@ -49,6 +49,7 @@ import {
   isTenantMatch,
 } from '../../services/ghlApiService';
 import { storageService } from '../../services/storageService';
+import { notificationService } from '../../services/notificationService';
 import { apiClient } from '../../services/apiClient';
 import { superAdminService } from '../../services/superAdminService';
 import { supportService } from '../../services/supportService';
@@ -883,11 +884,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentRoute, onNavigate }) =>
       // 14. Notifications
       try {
         if (currentRoute === 'notifications') {
-          storageService.markAllNotificationsRead(tenantId, user?.id ? String(user.id) : undefined);
+          notificationService.markAllRead().catch(() => {});
           setNotificationsCount(0);
-        } else {
-          const notifs = storageService.getNotifications(tenantId, user?.id, user?.role?.code) || [];
-          setNotificationsCount(notifs.filter((n: any) => !n.read).length);
+        } else if (user?.id) {
+          notificationService.getAll(tenantId).then((notifs) => {
+            setNotificationsCount(notifs.filter((n) => !n.read).length);
+          }).catch(() => {});
         }
       } catch {}
 

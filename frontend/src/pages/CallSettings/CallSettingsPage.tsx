@@ -18,6 +18,7 @@ import { canPlaceCalls } from '../../utils/agentRoleUtils';
 import { isJaminAdminUser } from '../../utils/tenantRoles';
 import './CallSettingsPage.css';
 import { storageService } from '../../services/storageService';
+import { callPolicyService } from '../../services/callPolicyService';
 
 export type PopupPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
@@ -59,14 +60,6 @@ const getCallPreferences = (): CallPreferences => {
 
 const setCallPreferences = (patch: Partial<CallPreferences>) => {
   storageService.setCallPreferences(patch);
-};
-
-const getAdminCallSettings = (): AdminCallSettings => {
-  return storageService.getAdminCallSettings();
-};
-
-const setAdminCallSettings = (patch: Partial<AdminCallSettings>) => {
-  storageService.setAdminCallSettings(patch);
 };
 // ── Shared inline toggle component matching this file's visual language ──────
 const SettingToggle: React.FC<{
@@ -147,14 +140,29 @@ export const CallSettingsPage: React.FC = () => {
 
   // ── Call preferences state ────────────────────────────────────────────────
   const [prefs, setPrefs] = useState(() => storageService.getCallPreferences());
-  const [adminSettings, setAdminSettings] = useState(() => storageService.getAdminCallSettings());
+  const [adminSettings, setAdminSettings] = useState<AdminCallSettings>({
+    allowSalesDecline: true,
+    allowIrmDecline: true,
+  });
+
+  useEffect(() => {
+    if (!showOrgCallControls) return;
+    callPolicyService
+      .getPolicy()
+      .then((p) => {
+        setAdminSettings({
+          allowSalesDecline: p.allowSalesExecutiveDecline,
+          allowIrmDecline: p.allowIrmDecline,
+        });
+      })
+      .catch(() => {});
+  }, [showOrgCallControls]);
 
   // Keep prefs in sync with other tabs / external writes
   useEffect(() => {
     const handleUpdate = () => {
       setPosition(storageService.getPopupPosition());
       setPrefs(storageService.getCallPreferences());
-      setAdminSettings(storageService.getAdminCallSettings());
     };
     window.addEventListener('nexus_storage_updated', handleUpdate);
     window.addEventListener('storage', handleUpdate);
@@ -182,10 +190,18 @@ export const CallSettingsPage: React.FC = () => {
     setCallPreferences({ [key]: value });
   };
 
-  const updateAdminSetting = <K extends keyof typeof adminSettings>(key: K, value: typeof adminSettings[K]) => {
+  const updateAdminSetting = async <K extends keyof typeof adminSettings>(key: K, value: typeof adminSettings[K]) => {
+    const prev = adminSettings;
     const next = { ...adminSettings, [key]: value };
     setAdminSettings(next);
-    setAdminCallSettings({ [key]: value });
+    try {
+      await callPolicyService.updatePolicy({
+        allowSalesExecutiveDecline: next.allowSalesDecline,
+        allowIrmDecline: next.allowIrmDecline,
+      });
+    } catch {
+      setAdminSettings(prev);
+    }
   };
 
   const handleToggleDesktopNotif = async (enabled: boolean) => {

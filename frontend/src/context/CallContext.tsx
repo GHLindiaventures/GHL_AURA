@@ -14,6 +14,7 @@ import {
   unblockOtherRecord,
 } from '../services/ghlApiService';
 import { storageService } from '../services/storageService';
+import { callPolicyService, CompanyCallPolicy } from '../services/callPolicyService';
 import { apiClient } from '../services/apiClient';
 import { useAuth } from './AuthContext';
 import { twilioVoiceService } from '../services/twilioVoiceService';
@@ -78,6 +79,7 @@ interface CallContextType {
   simulateIncomingCall: (name?: string, phone?: string) => void;
   acceptCall: () => void;
   rejectCall: () => void;
+  canDeclineCall: boolean;
   endCall: (skipDisposition?: boolean | unknown) => void;
   toggleMute: () => void;
   toggleHold: () => void;
@@ -115,6 +117,29 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [lastCallRecord, setLastCallRecord] = useState<ActiveCall | null>(null);
   const [showDispositionModal, setShowDispositionModal] = useState(false);
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [callPolicy, setCallPolicy] = useState<CompanyCallPolicy>({
+    allowSalesExecutiveDecline: true,
+    allowIrmDecline: true,
+  });
+
+  useEffect(() => {
+    if (!user?.id || requiredAccountAction) return;
+    callPolicyService.getPolicy().then(setCallPolicy).catch(() => {});
+    const onPolicyUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<CompanyCallPolicy>).detail;
+      if (detail) setCallPolicy(detail);
+    };
+    window.addEventListener('nexus_call_policy_updated', onPolicyUpdated);
+    return () => window.removeEventListener('nexus_call_policy_updated', onPolicyUpdated);
+  }, [user?.id, requiredAccountAction]);
+
+  const roleCode = (user?.role?.code || '').toLowerCase();
+  const canDeclineCall =
+    roleCode === 'sales_executive'
+      ? callPolicy.allowSalesExecutiveDecline
+      : roleCode === 'irm'
+      ? callPolicy.allowIrmDecline
+      : true;
 
   const timerRef = useRef<any>(null);
   const twilioCallRef = useRef<Call | null>(null);
@@ -1499,6 +1524,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         simulateIncomingCall,
         acceptCall,
         rejectCall,
+        canDeclineCall,
         endCall,
         toggleMute,
         toggleHold,
