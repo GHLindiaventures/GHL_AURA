@@ -243,35 +243,26 @@ export const ProfilePage: React.FC = () => {
         storageService.cleanupDuplicateLeads(tenant?.id);
       } catch {}
 
-      if (!storageService.isMockMode()) {
-        try {
-          const [calls, leads, followups, consultations] = await Promise.all([
-            apiGetCalls(tenant?.id),
-            apiGetLeads(tenant?.id),
-            apiGetFollowups(tenant?.id),
-            apiGetConsultations(tenant?.id),
-          ]);
-          if (isMounted) {
-            setAllCalls(calls || []);
-            setAllLeads(leads || []);
-            setAllFollowups(followups || []);
-            setAllConsultations(consultations || []);
-          }
-        } catch (err) {
-          console.error('[ProfilePage] Failed to fetch live data:', err);
-          if (isMounted) {
-            setAllCalls([]);
-            setAllLeads([]);
-            setAllFollowups([]);
-            setAllConsultations([]);
-          }
-        }
-      } else {
+      try {
+        const [calls, leads, followups, consultations] = await Promise.all([
+          apiGetCalls(tenant?.id),
+          apiGetLeads(tenant?.id),
+          apiGetFollowups(tenant?.id),
+          apiGetConsultations(tenant?.id),
+        ]);
         if (isMounted) {
-          setAllCalls(storageService.getCalls(tenant?.id) || []);
-          setAllLeads(storageService.getLeads(tenant?.id) || []);
-          setAllFollowups(storageService.getFollowups(tenant?.id) || []);
-          setAllConsultations(storageService.getConsultations(tenant?.id) || []);
+          setAllCalls(calls || []);
+          setAllLeads(leads || []);
+          setAllFollowups(followups || []);
+          setAllConsultations(consultations || []);
+        }
+      } catch (err) {
+        console.error('[ProfilePage] Failed to fetch live data:', err);
+        if (isMounted) {
+          setAllCalls([]);
+          setAllLeads([]);
+          setAllFollowups([]);
+          setAllConsultations([]);
         }
       }
     };
@@ -701,7 +692,7 @@ export const ProfilePage: React.FC = () => {
   // ── Certifications ────────────────────────────────────────────────────────
   const certs = [
     { name: 'Certified Sales Professional (CSP)', issuer: 'Sales & Marketing Assoc.', date: '2024-03-10', color: '#2563eb' },
-    { name: 'Call Center Excellence Badge', issuer: 'Nexus Platform', date: '2025-01-20', color: '#7c3aed' },
+    { name: 'Call Center Excellence Badge', issuer: 'GHL AURA Platform', date: '2025-01-20', color: '#7c3aed' },
     { name: 'Real Estate Fundamentals', issuer: 'RERA Board', date: '2023-11-05', color: '#059669' },
     { name: 'CRM Power User', issuer: `Internal — ${tenant?.name || 'Company'}`, date: '2025-06-01', color: '#d97706' },
   ];

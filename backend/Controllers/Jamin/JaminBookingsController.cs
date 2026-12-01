@@ -78,6 +78,8 @@ public class JaminBookingsController : JaminTenantControllerBase
             return BadRequest(ApiResponse<JaminBookingResponseDto>.FailureResult("A plot must be selected before creating a booking."));
 
         var strategy = _db.Database.CreateExecutionStrategy();
+        try
+        {
         return await strategy.ExecuteAsync<IActionResult>(async () =>
         {
             _db.ChangeTracker.Clear();
@@ -129,8 +131,8 @@ public class JaminBookingsController : JaminTenantControllerBase
             Lead? matchedLead = null;
             if (dto.LeadId.HasValue && dto.LeadId.Value > 0)
             {
-                matchedLead = await _db.Leads.FirstOrDefaultAsync(l => l.Id == dto.LeadId.Value && l.CompanyId == companyId, ct)
-                           ?? await _db.Leads.FirstOrDefaultAsync(l => l.Id == dto.LeadId.Value, ct);
+                // Tenant isolation: never fall back to a lead of another company.
+                matchedLead = await _db.Leads.FirstOrDefaultAsync(l => l.Id == dto.LeadId.Value && l.CompanyId == companyId, ct);
             }
 
             var agentId = dto.AssignedAgentId ?? matchedLead?.AssignedAgentId ?? User.GetUserId();
@@ -271,6 +273,12 @@ public class JaminBookingsController : JaminTenantControllerBase
                 ApiResponse<JaminBookingResponseDto>.SuccessResult(ToDto(booking), 
                     isHold ? "Plot placed on temporary hold." : "Booking created. Payment verification pending."));
         });
+        }
+        catch (Exception ex) when (IsConcurrencyConflict(ex))
+        {
+            _db.ChangeTracker.Clear();
+            return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult("Plot was just held/booked by someone else. Please refresh and try again."));
+        }
     }
 
     /// <summary>
@@ -363,7 +371,7 @@ public class JaminBookingsController : JaminTenantControllerBase
             Lead? matchedLead = null;
             if (booking.LeadId.HasValue && booking.LeadId.Value > 0)
             {
-                matchedLead = await _db.Leads.FirstOrDefaultAsync(l => l.Id == booking.LeadId.Value, ct);
+                matchedLead = await _db.Leads.FirstOrDefaultAsync(l => l.Id == booking.LeadId.Value && l.CompanyId == companyId, ct);
             }
 
             if (customer == null)
@@ -461,6 +469,11 @@ public class JaminBookingsController : JaminTenantControllerBase
         if (booking.Status is "Cancelled" or "Voided")
             return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult("Cannot record payment for a cancelled booking."));
 
+        var txnRef = dto.TransactionReference?.Trim();
+        if (!string.IsNullOrEmpty(txnRef) && booking.Payments.Any(p =>
+                string.Equals(p.TransactionReference?.Trim(), txnRef, StringComparison.OrdinalIgnoreCase)))
+            return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult("A payment with this transaction reference is already recorded for this booking."));
+
         var isFinanceUser = User.IsInRole("company_admin") || User.IsInRole("super_admin") || User.IsInRole("sales_manager");
         var paymentStatus = isFinanceUser ? "Verified" : "Pending";
 
@@ -494,27 +507,50 @@ public class JaminBookingsController : JaminTenantControllerBase
     }
 
     /// <summary>
-    /// Advance booking lifecycle stage (Agreement Signed, Registration Completed).
+    /// Lifecycle rank used to enforce forward-only transitions on the status endpoint.
+    /// </summary>
+    private static int StatusRank(string? status) => status switch
+    {
+        "Hold" or "Pending Verification" or "Booking Pending Verification" or "Token Paid" => 1,
+        "Token Verified" => 2,
+        "Agreement Signed" => 3,
+        "Registration Completed" => 4,
+        _ => 0
+    };
+
+    private static readonly string[] StatusEndpointTargets = { "Token Verified", "Agreement Signed", "Registration Completed" };
+
+    /// <summary>
+    /// Advance booking lifecycle stage (Token Verified, Agreement Signed, Registration Completed).
+    /// Admin / finance roles only. Transitions are forward-only; cancellation must go through /cancel.
+    /// Re-sending the current status is allowed to edit payment mode / terms / notes.
+    /// TokenAmountPaid is ignored here: amounts come from the payment ledger.
     /// </summary>
     [HttpPut("{id:int}/status")]
+    [Authorize(Roles = "company_admin,super_admin,sales_manager,admin")]
     public async Task<IActionResult> UpdateBookingStatus(int id, [FromBody] UpdateJaminBookingStatusDto dto, CancellationToken ct)
     {
         var normalizedStatus = BookingStatuses.FirstOrDefault(s => string.Equals(s, dto.Status?.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (normalizedStatus == null) 
-            return BadRequest(ApiResponse<JaminBookingResponseDto>.FailureResult("Status must be Token Verified, Agreement Signed, Registration Completed, or Cancelled."));
+        if (normalizedStatus is "Cancelled")
+            return BadRequest(ApiResponse<JaminBookingResponseDto>.FailureResult("Use POST /api/jamin/bookings/{id}/cancel to cancel a booking (refund rules apply)."));
 
         var booking = await _db.JaminBookings
             .Include(b => b.Payments)
             .FirstOrDefaultAsync(b => b.Id == id && b.CompanyId == JaminCompanyId, ct);
 
         if (booking == null) return NotFound(ApiResponse<JaminBookingResponseDto>.FailureResult("Booking not found."));
-        if (booking.Status == "Registration Completed" && normalizedStatus != "Registration Completed" && normalizedStatus != "Voided")
-            return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult("A completed registration cannot move backwards."));
-        if (booking.Status is "Cancelled" or "Voided" && normalizedStatus != booking.Status)
-            return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult("A cancelled or voided booking cannot be reopened."));
 
-        booking.Status = normalizedStatus;
-        if (dto.TokenAmountPaid.HasValue && dto.TokenAmountPaid.Value >= 0) booking.TokenAmountPaid = dto.TokenAmountPaid.Value;
+        var isSameStatus = normalizedStatus != null && normalizedStatus == booking.Status;
+        if (!isSameStatus && (normalizedStatus == null || !StatusEndpointTargets.Contains(normalizedStatus)))
+            return BadRequest(ApiResponse<JaminBookingResponseDto>.FailureResult("Status must be Token Verified, Agreement Signed, or Registration Completed."));
+        if (booking.Status is "Cancelled" or "Voided" && !isSameStatus)
+            return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult("A cancelled or voided booking cannot be reopened."));
+        if (!isSameStatus && StatusRank(normalizedStatus) <= StatusRank(booking.Status))
+            return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult($"Booking cannot move from '{booking.Status}' to '{normalizedStatus}'. Status changes are forward-only."));
+        if (!isSameStatus && StatusRank(normalizedStatus) >= StatusRank("Token Verified") && !booking.Payments.Any(p => p.Status == "Verified"))
+            return Conflict(ApiResponse<JaminBookingResponseDto>.FailureResult("At least one verified payment is required before the booking can be marked Token Verified or later."));
+
+        booking.Status = normalizedStatus!;
         if (dto.PaymentMode != null) booking.PaymentMode = dto.PaymentMode.Trim();
         if (dto.PaymentTerms != null) booking.PaymentTerms = dto.PaymentTerms.Trim();
         if (!string.IsNullOrWhiteSpace(dto.Notes)) booking.Notes = string.IsNullOrWhiteSpace(booking.Notes) ? dto.Notes.Trim() : $"{booking.Notes}\n{dto.Notes.Trim()}";
@@ -524,20 +560,10 @@ public class JaminBookingsController : JaminTenantControllerBase
         if (plot != null)
         {
             if (normalizedStatus == "Registration Completed") plot.Status = "Registered";
-            else if (normalizedStatus == "Cancelled")
-            {
-                JaminHoldLedger.ReleasePlot(plot, DateTime.UtcNow);
-                booking.CancelledAt = DateTime.UtcNow;
-            }
             plot.UpdatedAt = DateTime.UtcNow;
 
             var project = await _db.JaminProjects.FirstOrDefaultAsync(p => p.Id == plot.ProjectId && p.CompanyId == booking.CompanyId, ct);
             if (project != null) await RecalculateInventoryAsync(project, ct);
-        }
-
-        if (normalizedStatus == "Cancelled" && booking.CustomerId.HasValue)
-        {
-            await RecalculateCustomerTotalValueAsync(booking.CustomerId.Value, booking.CompanyId, ct);
         }
 
         await _db.SaveChangesAsync(ct);

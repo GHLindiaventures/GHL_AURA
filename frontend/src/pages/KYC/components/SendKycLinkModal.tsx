@@ -13,9 +13,8 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { Deal } from '../../../types';
-import { getAuthHeaders } from '../../../utils/authHeaders';
-import { apiUrl } from '../../../utils/apiUrl';
 import './KycLinkComponents.css';
+import { apiClient } from '../../../services/apiClient';
 
 interface SendKycLinkModalProps {
   isOpen: boolean;
@@ -67,12 +66,9 @@ export const SendKycLinkModal: React.FC<SendKycLinkModalProps> = ({
         forceNewToken: forceNew,
       };
 
-      const res = await fetch(apiUrl('/irm/kyc/send-link'), {
+      const res = await apiClient.fetchRaw('/irm/kyc/send-link', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(),
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
@@ -179,12 +175,9 @@ Please click the secure link below to complete your verification:
         forceNewToken: isResend || selectedChannel === 'email',
       };
 
-      const res = await fetch(apiUrl('/irm/kyc/send-link'), {
+      const res = await apiClient.fetchRaw('/irm/kyc/send-link', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(),
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 

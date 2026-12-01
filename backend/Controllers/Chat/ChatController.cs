@@ -5,6 +5,7 @@ using backend.DTOs.Chat;
 using backend.Extensions;
 using backend.Hubs;
 using backend.Models.Entities;
+using backend.Models.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
@@ -135,6 +136,21 @@ public class ChatController : ControllerBase
         if (!allParticipantIds.Contains(currentUserId))
         {
             allParticipantIds.Add(currentUserId);
+        }
+
+        // Tenant isolation: every participant must be an active user of the caller's company. Without this, any
+        // user could enumerate (name/email/role) and message users of every other tenant by posting arbitrary ids.
+        var validParticipantCount = await _context.Users.AsNoTracking()
+            .CountAsync(u => allParticipantIds.Contains(u.Id) && u.CompanyId == companyId && u.Status == UserStatus.Active, ct);
+        if (validParticipantCount != allParticipantIds.Count)
+        {
+            return BadRequest(new { message = "One or more selected members are not active users of your company." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(req.Id) &&
+            (req.Id.Length > 100 || !System.Text.RegularExpressions.Regex.IsMatch(req.Id, "^[A-Za-z0-9_-]+$")))
+        {
+            return BadRequest(new { message = "Invalid conversation id." });
         }
 
         // Check if DM already exists
@@ -299,9 +315,14 @@ public class ChatController : ControllerBase
         {
             // Auto-heal deterministic or client-created DM: conv-dm-{compId}-{user1}-{user2}
             var parts = id.Split('-');
-            if (parts.Length >= 5 && parts[1] == "dm" && int.TryParse(parts[3], out var u1) && int.TryParse(parts[4], out var u2))
+            if (parts.Length >= 5 && parts[1] == "dm"
+                && int.TryParse(parts[2], out var dmCompanyId) && dmCompanyId == companyId
+                && int.TryParse(parts[3], out var u1) && int.TryParse(parts[4], out var u2))
             {
-                if (u1 == currentUserId || u2 == currentUserId)
+                // Both DM members must be active users of the caller's company (tenant isolation).
+                var bothInCompany = await _context.Users.AsNoTracking().CountAsync(u =>
+                    (u.Id == u1 || u.Id == u2) && u.CompanyId == companyId && u.Status == UserStatus.Active, ct) == (u1 == u2 ? 1 : 2);
+                if ((u1 == currentUserId || u2 == currentUserId) && u1 != u2 && bothInCompany)
                 {
                     conv = new ChatConversation
                     {
@@ -353,6 +374,11 @@ public class ChatController : ControllerBase
 
         if (req.Attachments != null && req.Attachments.Any())
         {
+            // Attachment URLs must point at files this API stored (never javascript:/data:/external URLs).
+            if (req.Attachments.Any(a => !IsOwnFileUrl(a.DataUrl)))
+            {
+                return BadRequest("Attachments must be uploaded through the chat upload endpoint first.");
+            }
             foreach (var att in req.Attachments)
             {
                 msg.Attachments.Add(new ChatAttachment
@@ -471,6 +497,8 @@ public class ChatController : ControllerBase
         var userId = User.GetUserId();
         var userName = User.FindFirstValue(ClaimTypes.Name) ?? "User";
 
+        if (!await IsParticipantAsync(id, userId, ct)) return Forbid();
+
         var participants = await _context.ChatParticipants
             .AsNoTracking()
             .Where(p => p.ConversationId == id && p.UserId != userId)
@@ -494,6 +522,8 @@ public class ChatController : ControllerBase
     {
         var userId = User.GetUserId();
         var userName = User.FindFirstValue(ClaimTypes.Name) ?? "User";
+
+        if (!await IsParticipantAsync(id, userId, ct)) return Forbid();
 
         var msg = await _context.ChatMessages
             .Include(m => m.Attachments)
@@ -599,14 +629,72 @@ public class ChatController : ControllerBase
         return Ok();
     }
 
+    private const long MaxChatUploadBytes = 10 * 1024 * 1024; // 10 MB
+
+    private static readonly HashSet<string> AllowedChatExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".gif", ".webp",
+        ".pdf",
+        ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+        ".txt", ".csv"
+    };
+
+    /// <summary>
+    /// Uploads a chat attachment. Optional form field / query "conversationId": when supplied the caller
+    /// must be a participant of that conversation (a deterministic DM id the caller belongs to is accepted
+    /// before the conversation row exists). Without it the caller must at least be an authenticated user
+    /// of a company. Max 10 MB; images, PDF, Office docs, txt and csv only; stored under a random name.
+    /// </summary>
     [HttpPost("upload")]
+    [RequestSizeLimit(MaxChatUploadBytes + 64 * 1024)]
     public async Task<ActionResult<ChatAttachmentDto>> UploadAttachment(
         IFormFile file,
+        [FromForm] string? conversationId,
         CancellationToken ct = default)
     {
         if (file == null || file.Length == 0)
         {
             return BadRequest("No file uploaded");
+        }
+        if (file.Length > MaxChatUploadBytes)
+        {
+            return BadRequest("File size exceeds the 10 MB limit.");
+        }
+
+        var ext = Path.GetExtension(file.FileName);
+        if (string.IsNullOrWhiteSpace(ext) || !AllowedChatExtensions.Contains(ext))
+        {
+            return BadRequest($"File type '{ext}' is not allowed. Allowed: {string.Join(", ", AllowedChatExtensions)}");
+        }
+        ext = ext.ToLowerInvariant();
+
+        var userId = User.GetUserId();
+        var companyId = User.GetCompanyId();
+        if (userId <= 0 || companyId <= 0)
+        {
+            return Forbid();
+        }
+
+        conversationId ??= Request.Query["conversationId"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(conversationId))
+        {
+            var isParticipant = await _context.ChatParticipants
+                .AnyAsync(p => p.ConversationId == conversationId && p.UserId == userId &&
+                               p.Conversation!.CompanyId == companyId, ct);
+            if (!isParticipant)
+            {
+                // Deterministic DM ids (conv-dm-{companyId}-{u1}-{u2}) may not exist until the first message.
+                var parts = conversationId.Split('-');
+                var isOwnPendingDm = parts.Length >= 5 && parts[1] == "dm"
+                    && int.TryParse(parts[2], out var dmCompany) && dmCompany == companyId
+                    && int.TryParse(parts[3], out var u1) && int.TryParse(parts[4], out var u2)
+                    && (u1 == userId || u2 == userId)
+                    && !await _context.ChatConversations.AnyAsync(c => c.Id == conversationId, ct);
+                if (!isOwnPendingDm)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, "You are not a participant of this conversation.");
+                }
+            }
         }
 
         var uploadsFolder = Path.Combine(_env.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot"), "uploads", "chat");
@@ -615,8 +703,7 @@ public class ChatController : ControllerBase
             Directory.CreateDirectory(uploadsFolder);
         }
 
-        var ext = Path.GetExtension(file.FileName);
-        var uniqueFileName = $"chat_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}{ext}";
+        var uniqueFileName = $"{Guid.NewGuid():N}{ext}";
         var filePath = Path.Combine(uploadsFolder, uniqueFileName);
 
         using (var stream = new FileStream(filePath, FileMode.Create))
@@ -630,7 +717,7 @@ public class ChatController : ControllerBase
         return Ok(new ChatAttachmentDto
         {
             Id = Guid.NewGuid().ToString("N"),
-            Name = file.FileName,
+            Name = Path.GetFileName(file.FileName),
             Size = file.Length,
             Type = file.ContentType,
             Category = category,
@@ -638,6 +725,21 @@ public class ChatController : ControllerBase
             Permission = "view_download"
         });
     }
+
+    /// <summary>Caller is a participant of a conversation that belongs to the caller's company.</summary>
+    private Task<bool> IsParticipantAsync(string conversationId, int userId, CancellationToken ct)
+    {
+        var companyId = User.GetCompanyId();
+        return _context.ChatParticipants.AsNoTracking().AnyAsync(p =>
+            p.ConversationId == conversationId && p.UserId == userId && p.Conversation!.CompanyId == companyId, ct);
+    }
+
+    /// <summary>Only same-origin paths of files stored by this API are accepted as attachment URLs.</summary>
+    private static bool IsOwnFileUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url)
+        && (url.StartsWith("/uploads/chat/", StringComparison.Ordinal) || url.StartsWith("/api/files/", StringComparison.Ordinal))
+        && !url.Contains("..", StringComparison.Ordinal)
+        && !url.Contains("//", StringComparison.Ordinal) ;
 
     private static string DetermineCategory(string mimeType, string ext)
     {

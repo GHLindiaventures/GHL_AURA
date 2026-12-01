@@ -9,13 +9,6 @@ export function getAppEnv(): AppEnvironment {
 }
 
 /**
- * Returns false. Mock runtime is fully decommissioned in favor of live API integration.
- */
-export function isMockMode(): boolean {
-  return false;
-}
-
-/**
  * Returns true when running in Vite development mode.
  */
 export function isDevMode(): boolean {

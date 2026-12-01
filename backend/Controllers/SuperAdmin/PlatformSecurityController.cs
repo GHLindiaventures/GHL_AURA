@@ -270,7 +270,7 @@ public class PlatformSecurityController : ControllerBase
     }
 
     [HttpPost("mfa/setup")]
-    public async Task<ActionResult<ApiResponse<MfaSetupResponseDto>>> SetupMfa(CancellationToken ct = default)
+    public async Task<ActionResult<ApiResponse<MfaSetupResponseDto>>> SetupMfa([FromBody] backend.DTOs.Auth.MfaSetupRequestDto? request = null, CancellationToken ct = default)
     {
         var userId = _currentUser.UserId.GetValueOrDefault();
         if (userId <= 0) return Unauthorized(ApiResponse<MfaSetupResponseDto>.FailureResult("User not authenticated."));
@@ -281,7 +281,7 @@ public class PlatformSecurityController : ControllerBase
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
         var ua = Request.Headers["User-Agent"].ToString();
 
-        var res = await _mfaService.SetupAsync(userId, user.Email, ip, ua, ct);
+        var res = await _mfaService.SetupAsync(userId, user.Email, ip, ua, request?.CurrentPassword, request?.Code, ct);
         if (!res.Success || res.Data == null)
             return BadRequest(ApiResponse<MfaSetupResponseDto>.FailureResult(res.Message ?? "Failed to initiate MFA setup."));
 

@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using backend.DTOs.Common;
 using backend.DTOs.Irm;
 using backend.Extensions;
@@ -21,6 +22,7 @@ public class IrmOtherController : ControllerBase
     }
 
     [HttpGet("other")]
+    [Authorize(Roles = "irm,company_admin,super_admin,admin,ghl_admin")]
     public async Task<IActionResult> GetOtherRecords(
         [FromQuery] string? module,
         [FromQuery] string? search,
@@ -51,12 +53,20 @@ public class IrmOtherController : ControllerBase
     }
 
     [HttpPost("other/{callId:int}/move")]
+    [Authorize(Roles = "irm,company_admin,super_admin,admin,ghl_admin")]
     public async Task<IActionResult> MoveOtherRecord(
         int callId,
         [FromQuery] string? targetModule,
         CancellationToken ct)
     {
         var companyId = User.GetCompanyId();
+        // IRMs may only move their own call records; admins any record of the company.
+        if (User.GetUserRole().Equals("irm", StringComparison.OrdinalIgnoreCase))
+        {
+            var ownsCall = await HttpContext.RequestServices.GetRequiredService<backend.Data.ApplicationDbContext>()
+                .CallRecords.AnyAsync(c => c.Id == callId && c.CompanyId == companyId && c.AgentId == User.GetUserId(), ct);
+            if (!ownsCall) return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.FailureResult("You can only move your own call records."));
+        }
         var result = await _otherService.MoveOtherRecordAsync(companyId, callId, targetModule, ct);
         if (!result.Success)
         {

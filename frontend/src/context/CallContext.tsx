@@ -14,6 +14,7 @@ import {
   unblockOtherRecord,
 } from '../services/ghlApiService';
 import { storageService } from '../services/storageService';
+import { callPolicyService, CompanyCallPolicy } from '../services/callPolicyService';
 import { apiClient } from '../services/apiClient';
 import { useAuth } from './AuthContext';
 import { twilioVoiceService } from '../services/twilioVoiceService';
@@ -96,6 +97,7 @@ interface CallContextType {
   simulateIncomingCall: (name?: string, phone?: string) => void;
   acceptCall: () => void;
   rejectCall: () => void;
+  canDeclineCall: boolean;
   endCall: (skipDisposition?: boolean | unknown) => void;
   toggleMute: () => void;
   toggleHold: () => void;
@@ -127,20 +129,44 @@ function getCallPreferences() {
 }
 
 export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, tenant } = useAuth();
+  const { user, tenant, requiredAccountAction } = useAuth();
   const [availability, setAvailability] = useState<AgentAvailability>('Available');
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [lastCallRecord, setLastCallRecord] = useState<ActiveCall | null>(null);
   const [showDispositionModal, setShowDispositionModal] = useState(false);
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [callPolicy, setCallPolicy] = useState<CompanyCallPolicy>({
+    allowSalesExecutiveDecline: true,
+    allowIrmDecline: true,
+  });
+
+  useEffect(() => {
+    if (!user?.id || requiredAccountAction) return;
+    callPolicyService.getPolicy().then(setCallPolicy).catch(() => {});
+    const onPolicyUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<CompanyCallPolicy>).detail;
+      if (detail) setCallPolicy(detail);
+    };
+    window.addEventListener('nexus_call_policy_updated', onPolicyUpdated);
+    return () => window.removeEventListener('nexus_call_policy_updated', onPolicyUpdated);
+  }, [user?.id, requiredAccountAction]);
+
+  const roleCode = (user?.role?.code || '').toLowerCase();
+  const canDeclineCall =
+    roleCode === 'sales_executive'
+      ? callPolicy.allowSalesExecutiveDecline
+      : roleCode === 'irm'
+      ? callPolicy.allowIrmDecline
+      : true;
 
   const timerRef = useRef<any>(null);
   const twilioCallRef = useRef<Call | null>(null);
 
   // Sync leads for incoming call lookup
   useEffect(() => {
+    if (requiredAccountAction) return;
     const fetchLeads = () => {
-      if (tenant?.id) {
+      if (tenant?.id && !requiredAccountAction) {
         apiGetLeads(tenant.id).then(setLeads).catch(console.error);
       }
     };
@@ -149,11 +175,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       window.removeEventListener('nexus_storage_updated', fetchLeads);
     };
-  }, [tenant?.id]);
+  }, [tenant?.id, requiredAccountAction]);
 
   // Register Twilio Voice device and incoming call listener
   useEffect(() => {
-    if (user?.id && canPlaceCalls(user)) {
+    if (!requiredAccountAction && user?.id && canPlaceCalls(user)) {
       twilioVoiceService.initializeDevice().catch(err => {
         console.warn('[CallContext] Twilio Voice initialization notice:', err?.message || err);
       });
@@ -1516,6 +1542,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         simulateIncomingCall,
         acceptCall,
         rejectCall,
+        canDeclineCall,
         endCall,
         toggleMute,
         toggleHold,

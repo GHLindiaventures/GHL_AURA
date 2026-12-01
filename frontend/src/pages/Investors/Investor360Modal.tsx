@@ -39,12 +39,11 @@ import {
 import { DocumentUploader } from '../../components/common/DocumentUploader';
 import { DocumentList } from '../../components/common/DocumentList';
 import { useTheme } from '../../context/ThemeContext';
-import { getAuthHeaders } from '../../utils/authHeaders';
-import { apiUrl } from '../../utils/apiUrl';
 import { formatSmartScheduleDate } from '../../utils/dateUtils';
 import { useAuth } from '../../context/AuthContext';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
 import './Investor360Modal.css';
+import { apiClient } from '../../services/apiClient';
 
 interface Investor360ModalProps {
   isOpen: boolean;
@@ -199,9 +198,7 @@ export const Investor360Modal: React.FC<Investor360ModalProps> = ({
         // 1. Try by phone first (primary identifier across CRM and KYC)
         if (investor.phone && investor.phone.trim()) {
           try {
-            const res = await fetch(apiUrl(`/irm/kyc/by-phone?phone=${encodeURIComponent(investor.phone.trim())}`), {
-              headers: getAuthHeaders(),
-            });
+            const res = await apiClient.fetchRaw(`/irm/kyc/by-phone?phone=${encodeURIComponent(investor.phone.trim())}`);
             if (res.ok) {
               const json = await res.json();
               if (json.success && json.data) {
@@ -218,9 +215,7 @@ export const Investor360Modal: React.FC<Investor360ModalProps> = ({
         // 2. Try by email
         if (investor.email && investor.email.trim()) {
           try {
-            const res = await fetch(apiUrl(`/irm/kyc/by-email?email=${encodeURIComponent(investor.email.trim())}`), {
-              headers: getAuthHeaders(),
-            });
+            const res = await apiClient.fetchRaw(`/irm/kyc/by-email?email=${encodeURIComponent(investor.email.trim())}`);
             if (res.ok) {
               const json = await res.json();
               if (json.success && json.data) {
@@ -247,9 +242,7 @@ export const Investor360Modal: React.FC<Investor360ModalProps> = ({
         const altId = (matchingDeal as any)?.kycId || (matchingDeal as any)?.kycRecordId;
         if (altId) {
           try {
-            const res = await fetch(apiUrl(`/irm/kyc/${altId}`), {
-              headers: getAuthHeaders(),
-            });
+            const res = await apiClient.fetchRaw(`/irm/kyc/${altId}`);
             if (res.ok) {
               const json = await res.json();
               if (json.success && json.data) {
@@ -266,9 +259,7 @@ export const Investor360Modal: React.FC<Investor360ModalProps> = ({
         // 4. Try by investor ID via dedicated endpoint
         if (investor.id) {
           try {
-            const res = await fetch(apiUrl(`/irm/kyc/by-investor/${investor.id}`), {
-              headers: getAuthHeaders(),
-            });
+            const res = await apiClient.fetchRaw(`/irm/kyc/by-investor/${investor.id}`);
             if (res.ok) {
               const json = await res.json();
               if (json.success && json.data) {
@@ -284,9 +275,7 @@ export const Investor360Modal: React.FC<Investor360ModalProps> = ({
 
         // 5. Fallback: query all KYCs and match by phone digits, email, or name
         try {
-          const res = await fetch(apiUrl('/irm/kyc/all'), {
-            headers: getAuthHeaders(),
-          });
+          const res = await apiClient.fetchRaw('/irm/kyc/all');
           if (res.ok) {
             const json = await res.json();
             if (json.success && Array.isArray(json.data)) {
@@ -307,9 +296,7 @@ export const Investor360Modal: React.FC<Investor360ModalProps> = ({
               const bestCandidate = candidates.find((c: any) => c.status === 'Approved' || c.status === 'Verified' || c.panNumber) || candidates[0];
 
               if (bestCandidate?.id) {
-                const detailRes = await fetch(apiUrl(`/irm/kyc/${bestCandidate.id}`), {
-                  headers: getAuthHeaders(),
-                });
+                const detailRes = await apiClient.fetchRaw(`/irm/kyc/${bestCandidate.id}`);
                 if (detailRes.ok) {
                   const detailJson = await detailRes.json();
                   if (detailJson.success && detailJson.data) {

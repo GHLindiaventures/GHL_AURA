@@ -102,7 +102,7 @@ public class GhlDealsController : ControllerBase
             query = query.Where(d => d.Title.ToLower().Contains(s) || d.CustomerName.ToLower().Contains(s));
         }
 
-        var companyId = _currentUser.CompanyId ?? 1;
+        var companyId = _currentUser.RequireCompanyId();
         string? moduleForStage = (stage?.Trim().ToLowerInvariant()) switch
         {
             "qualified_investor" => "kyc",
@@ -182,6 +182,19 @@ public class GhlDealsController : ControllerBase
         if (!companyId.HasValue || companyId.Value <= 0)
             return Unauthorized(ApiResponse<GhlDealResponseDto>.FailureResult("Unauthorized: Company ID is missing."));
 
+        // Tenant isolation: the referenced customer/lead must belong to the caller's company. Without this a deal
+        // could point at another tenant's customer and MapToDto would return that customer's phone/email/location.
+        if (dto.CustomerId.HasValue && dto.CustomerId.Value > 0)
+        {
+            var refId = dto.CustomerId.Value;
+            var ownsRecord = await _db.Customers.AsNoTracking().AnyAsync(c => c.Id == refId && c.CompanyId == companyId.Value, ct)
+                             || await _db.Leads.AsNoTracking().AnyAsync(l => l.Id == refId && l.CompanyId == companyId.Value, ct);
+            if (!ownsRecord)
+            {
+                return BadRequest(ApiResponse<GhlDealResponseDto>.FailureResult("The selected customer was not found in your company."));
+            }
+        }
+
         // Deduplication & canonical deal reuse:
         // If a deal already exists for this customer in this company, update it instead of creating duplicates
         GhlDeal? existingDeal = null;
@@ -237,7 +250,7 @@ public class GhlDealsController : ControllerBase
 
         if (dto.CustomerId.HasValue && dto.CustomerId.Value > 0)
         {
-            var parentCust = await _db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == dto.CustomerId.Value, ct);
+            var parentCust = await _db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == dto.CustomerId.Value && c.CompanyId == companyId.Value, ct);
             if (parentCust?.HandoverId != null)
             {
                 inheritedHandoverId = parentCust.HandoverId;
@@ -245,7 +258,7 @@ public class GhlDealsController : ControllerBase
             }
             else
             {
-                var parentLead = await _db.Leads.AsNoTracking().FirstOrDefaultAsync(l => l.Id == dto.CustomerId.Value, ct);
+                var parentLead = await _db.Leads.AsNoTracking().FirstOrDefaultAsync(l => l.Id == dto.CustomerId.Value && l.CompanyId == companyId.Value, ct);
                 if (parentLead?.HandoverId != null)
                 {
                     inheritedHandoverId = parentLead.HandoverId;

@@ -103,7 +103,7 @@ public class SalesExecutiveLeadsController : ControllerBase
 
         var result = await _leadService.UpdateLeadAsync(id, dto, ct);
         if (!result.Success)
-            return NotFound(result);
+            return result.Message == "Lead not found or access denied." ? NotFound(result) : BadRequest(result);
 
         return Ok(result);
     }

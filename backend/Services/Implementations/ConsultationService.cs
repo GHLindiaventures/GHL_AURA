@@ -512,7 +512,7 @@ public class ConsultationService : IConsultationService
 
     public async Task<ApiResponse<List<IrmUserDto>>> GetCompanyIrmsAsync(CancellationToken ct = default)
     {
-        var companyId = _currentUser.CompanyId ?? 1;
+        var companyId = _currentUser.RequireCompanyId();
 
         var query = _context.Users
             .AsNoTracking()

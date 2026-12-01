@@ -4,7 +4,8 @@ using backend.DTOs.Common;
 using backend.Models.Entities;
 using backend.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
-using BCrypt.Net;
+using backend.Authentication.Interfaces;
+using backend.Helpers;
 
 namespace backend.Services.Implementations;
 
@@ -15,14 +16,23 @@ public class AdminUserService : IAdminUserService
     private readonly backend.Services.Interfaces.ICompanyClock _clock;
     private readonly Microsoft.AspNetCore.SignalR.IHubContext<backend.Hubs.PlatformHub, backend.Hubs.IPlatformHubClient>? _hubContext;
     private readonly IConfiguration? _config;
+    private readonly ICurrentUserService? _currentUser;
+    private readonly ILogger<AdminUserService>? _logger;
+
+    private const string SuperAdminRoleCode = "super_admin";
+    private const int SuperAdminRoleId = 1;
 
     public AdminUserService(
         ApplicationDbContext context,
         backend.Services.Email.IEmailService emailService,
         backend.Services.Interfaces.ICompanyClock clock,
         Microsoft.AspNetCore.SignalR.IHubContext<backend.Hubs.PlatformHub, backend.Hubs.IPlatformHubClient>? hubContext = null,
-        IConfiguration? config = null)
+        IConfiguration? config = null,
+        ICurrentUserService? currentUser = null,
+        ILogger<AdminUserService>? logger = null)
     {
+        _currentUser = currentUser;
+        _logger = logger;
         _context = context;
         _emailService = emailService;
         _clock = clock;
@@ -106,6 +116,9 @@ public class AdminUserService : IAdminUserService
 
     public async Task<ApiResponse<AdminUserDto>> CreateUserAsync(int companyId, CreateUserRequestDto request, CancellationToken cancellationToken = default)
     {
+        var scopeError = ValidateCompanyScope(companyId);
+        if (scopeError != null) return ApiResponse<AdminUserDto>.FailureResult(scopeError);
+
         // Check if email already exists
         if (await _context.Users.AnyAsync(u => u.Email == request.Email, cancellationToken))
         {
@@ -119,17 +132,24 @@ public class AdminUserService : IAdminUserService
             return ApiResponse<AdminUserDto>.FailureResult("Invalid Role ID.");
         }
 
-        var passwordToHash = !string.IsNullOrWhiteSpace(request.Password) ? request.Password : "Password@123";
+        var roleError = ValidateRoleAssignment(role);
+        if (roleError != null) return ApiResponse<AdminUserDto>.FailureResult(roleError);
+
+        // No hardcoded default: when the admin does not supply a password, a strong random temporary
+        // password is generated and the user is flagged to change it.
+        var isGeneratedPassword = string.IsNullOrWhiteSpace(request.Password);
+        var passwordToHash = isGeneratedPassword ? PasswordHasher.GenerateTemporaryPassword() : request.Password!;
 
         var newUser = new User
         {
             Name = request.Name.Trim(),
             Email = request.Email.Trim().ToLower(),
             Phone = request.Phone?.Trim() ?? string.Empty,
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(passwordToHash),
+            PasswordHash = PasswordHasher.HashPassword(passwordToHash),
             RoleId = request.RoleId,
             CompanyId = companyId,
             Status = request.Status,
+            MustChangePassword = isGeneratedPassword,
             CreatedAt = DateTime.UtcNow
         };
 
@@ -159,7 +179,7 @@ public class AdminUserService : IAdminUserService
                 emailError = ex.Message.Contains("Daily user sending limit exceeded")
                     ? "Gmail daily sending limit exceeded for the sender email account."
                     : ex.Message;
-                Console.WriteLine($"[AdminUserService] Warning: Email dispatch failed for {request.Email}: {ex.Message}");
+                _logger?.LogWarning(ex, "Invitation email dispatch failed for {Email}", request.Email);
             }
         }
 
@@ -176,7 +196,8 @@ public class AdminUserService : IAdminUserService
             CreatedAt = newUser.CreatedAt,
             EmailSent = emailSent,
             EmailError = emailError,
-            TemporaryPassword = passwordToHash
+            // Only surface a password the admin did not choose themselves (generated temp password).
+            TemporaryPassword = isGeneratedPassword ? passwordToHash : null
         };
 
         var message = emailSent
@@ -195,10 +216,15 @@ public class AdminUserService : IAdminUserService
         if (user == null)
             return ApiResponse<AdminUserDto>.FailureResult("User not found.");
 
+        var scopeError = ValidateCompanyScope(companyId) ?? ValidateTargetUser(user);
+        if (scopeError != null) return ApiResponse<AdminUserDto>.FailureResult(scopeError);
+
         if (user.RoleId != request.RoleId)
         {
             var role = await _context.Roles.FindAsync(new object[] { request.RoleId }, cancellationToken);
             if (role == null) return ApiResponse<AdminUserDto>.FailureResult("Invalid Role ID.");
+            var roleError = ValidateRoleAssignment(role);
+            if (roleError != null) return ApiResponse<AdminUserDto>.FailureResult(roleError);
             user.Role = role;
         }
 
@@ -256,6 +282,9 @@ public class AdminUserService : IAdminUserService
             if (oldUser == null)
                 return ApiResponse<AdminUserDto>.FailureResult("Old user not found.");
 
+            var scopeError = ValidateCompanyScope(companyId) ?? ValidateTargetUser(oldUser);
+            if (scopeError != null) return ApiResponse<AdminUserDto>.FailureResult(scopeError);
+
             var newUser = await _context.Users
                 .Include(u => u.Role)
                 .FirstOrDefaultAsync(u => u.CompanyId == companyId && u.Id == request.NewUserId, cancellationToken);
@@ -266,6 +295,9 @@ public class AdminUserService : IAdminUserService
             var newRole = await _context.Roles.FindAsync(new object[] { request.NewRoleId }, cancellationToken);
             if (newRole == null)
                 return ApiResponse<AdminUserDto>.FailureResult("Invalid New Role ID.");
+
+            var roleError = ValidateRoleAssignment(newRole);
+            if (roleError != null) return ApiResponse<AdminUserDto>.FailureResult(roleError);
 
             // Transfer Leads
             var leads = await _context.Leads
@@ -545,6 +577,9 @@ public class AdminUserService : IAdminUserService
         if (user == null)
             return ApiResponse<bool>.FailureResult("User not found.");
 
+        var deleteScopeError = ValidateCompanyScope(companyId) ?? ValidateTargetUser(user);
+        if (deleteScopeError != null) return ApiResponse<bool>.FailureResult(deleteScopeError);
+
         if (user.RoleId == 2) // Company Admin
             return ApiResponse<bool>.FailureResult("Primary Company Admin account cannot be deleted.");
 
@@ -735,6 +770,9 @@ public class AdminUserService : IAdminUserService
         if (user.RoleId == 1) // super_admin
             return ApiResponse<ResetPasswordResponseDto>.FailureResult("Cannot reset credentials for a platform super administrator.");
 
+        var resetScopeError = ValidateCompanyScope(companyId) ?? ValidateTargetUser(user);
+        if (resetScopeError != null) return ApiResponse<ResetPasswordResponseDto>.FailureResult(resetScopeError);
+
         if (!string.IsNullOrWhiteSpace(customPassword) && customPassword.Trim().Length < 6)
         {
             return ApiResponse<ResetPasswordResponseDto>.FailureResult("Password must be at least 6 characters long.");
@@ -779,7 +817,7 @@ public class AdminUserService : IAdminUserService
             EntityId = user.Id.ToString(),
             CompanyId = user.CompanyId,
             ActorName = "Administrator",
-            ActorEmail = "admin@nexus.com",
+            ActorEmail = "admin@ghlaura.com",
             Details = $"Administrator reset password for user '{user.Name}' ({user.Email}). Active sessions revoked.",
             Module = "Users",
             Status = "success",
@@ -805,5 +843,58 @@ public class AdminUserService : IAdminUserService
         };
 
         return ApiResponse<ResetPasswordResponseDto>.SuccessResult(responseDto, "Password reset successfully.");
+    }
+
+    // -- Authorization guards (privilege-escalation protection) --
+
+    private bool CallerIsSuperAdmin =>
+        string.Equals(_currentUser?.Role, SuperAdminRoleCode, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A non-super-admin caller may only manage users of their own company.</summary>
+    private string? ValidateCompanyScope(int companyId)
+    {
+        if (CallerIsSuperAdmin) return null;
+        var callerCompanyId = _currentUser?.CompanyId;
+        if (callerCompanyId == null || callerCompanyId.Value <= 0 || callerCompanyId.Value != companyId)
+        {
+            _logger?.LogWarning("Blocked cross-tenant user management attempt by user {UserId} (company {CallerCompany}) on company {TargetCompany}",
+                _currentUser?.UserId, callerCompanyId, companyId);
+            return "You are not allowed to manage users of another organization.";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Roles are global (the roles table has no tenant column). Only a super admin may assign the
+    /// super_admin role, and only active roles can be assigned.
+    /// </summary>
+    private string? ValidateRoleAssignment(Role role)
+    {
+        var isSuperAdminRole = role.Id == SuperAdminRoleId ||
+                               string.Equals(role.Code, SuperAdminRoleCode, StringComparison.OrdinalIgnoreCase);
+        if (isSuperAdminRole && !CallerIsSuperAdmin)
+        {
+            _logger?.LogWarning("Blocked attempt by user {UserId} to assign the super_admin role", _currentUser?.UserId);
+            return "You are not allowed to assign this role.";
+        }
+        if (!role.IsActive)
+        {
+            return "The selected role is inactive.";
+        }
+        return null;
+    }
+
+    /// <summary>A non-super-admin caller may not modify a super admin or a protected account.</summary>
+    private string? ValidateTargetUser(User target)
+    {
+        if (CallerIsSuperAdmin) return null;
+        var targetIsSuperAdmin = target.RoleId == SuperAdminRoleId ||
+                                 string.Equals(target.Role?.Code, SuperAdminRoleCode, StringComparison.OrdinalIgnoreCase);
+        if (targetIsSuperAdmin || target.IsProtected)
+        {
+            _logger?.LogWarning("Blocked attempt by user {UserId} to modify privileged user {TargetId}", _currentUser?.UserId, target.Id);
+            return "You are not allowed to modify this user.";
+        }
+        return null;
     }
 }

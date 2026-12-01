@@ -15,9 +15,10 @@ import { AgentAvailabilityToggle } from '../calling/CallCenterComponents';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
 import { PersonaSwitcher } from './PersonaSwitcher';
 import { storageService } from '../../services/storageService';
+import { notificationService } from '../../services/notificationService';
 import { FEATURES } from '../../constants/features';
 import { ExportReportModal } from '../modals/ExportReportModal';
-import { getAuthHeaders } from '../../utils/authHeaders';
+import { apiClient } from '../../services/apiClient';
 import './TopBar.css';
 
 
@@ -45,9 +46,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onNavigate, onOpenQuickCreate })
 
   // Notifications state
   const [isNotifOpen, setIsNotifOpen] = useState(false);
-  const [notifications, setNotifications] = useState(() =>
-    storageService.getNotifications(tenant?.id, user?.id, user?.role?.code)
-  );
+  const [notifications, setNotifications] = useState<any[]>([]);
 
   // Quick New state
   const [isNewMenuOpen, setIsNewMenuOpen] = useState(false);
@@ -57,15 +56,20 @@ export const TopBar: React.FC<TopBarProps> = ({ onNavigate, onOpenQuickCreate })
 
 
 
-  // Sync notifications with tenant and user scoping
+  // Sync notifications from server
   useEffect(() => {
     const handleUpdate = () => {
-      setNotifications(storageService.getNotifications(tenant?.id, user?.id, user?.role?.code));
+      if (!user?.id) return;
+      notificationService.getAll(tenant?.id).then(setNotifications).catch(() => {});
     };
     handleUpdate();
+    window.addEventListener('nexus_notifications_updated', handleUpdate);
     window.addEventListener('nexus_storage_updated', handleUpdate);
-    return () => window.removeEventListener('nexus_storage_updated', handleUpdate);
-  }, [tenant?.id, tenant?.slug, user?.id, user?.role?.code]);
+    return () => {
+      window.removeEventListener('nexus_notifications_updated', handleUpdate);
+      window.removeEventListener('nexus_storage_updated', handleUpdate);
+    };
+  }, [tenant?.id, user?.id]);
 
   // Global search items
   const searchResults = React.useMemo(() => {
@@ -124,10 +128,8 @@ export const TopBar: React.FC<TopBarProps> = ({ onNavigate, onOpenQuickCreate })
   const handleExport = async (moduleName: string) => {
     setIsExportModalOpen(false);
     try {
-      const url = `/api/Reports/export${moduleName === 'All' ? '' : '?module=' + moduleName}`;
-      const res = await fetch(url, {
-        headers: getAuthHeaders()
-      });
+      const url = `/Reports/export${moduleName === 'All' ? '' : '?module=' + encodeURIComponent(moduleName)}`;
+      const res = await apiClient.fetchRaw(url, {}, 120000);
       if (!res.ok) {
         const errorText = await res.text();
         throw new Error(`Failed to export: ${res.status} - ${errorText}`);

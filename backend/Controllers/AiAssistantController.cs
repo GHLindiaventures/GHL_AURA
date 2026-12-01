@@ -3,11 +3,13 @@ using backend.DTOs.Ai;
 using backend.Services.Ai;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace backend.Controllers
 {
     [ApiController]
     [Route("api/ai")]
+    [EnableRateLimiting("ai")]
     [Authorize(Roles = "company_admin,sales_executive,irm,super_admin,admin,ghl_admin")]
     public class AiAssistantController : ControllerBase
     {

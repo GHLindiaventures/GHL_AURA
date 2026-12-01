@@ -359,6 +359,26 @@ export function DataTable<T>({
                         zIndex: isActionsCol ? 12 : 10,
                       }}
                       onClick={() => col.sortable && handleSort(col.key)}
+                      tabIndex={col.sortable ? 0 : undefined}
+                      aria-sort={
+                        col.sortable
+                          ? sortKey === col.key
+                            ? sortOrder === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : 'none'
+                          : undefined
+                      }
+                      onKeyDown={
+                        col.sortable
+                          ? e => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleSort(col.key);
+                              }
+                            }
+                          : undefined
+                      }
                     >
                       <div
                         style={{
@@ -420,6 +440,20 @@ export function DataTable<T>({
                   <tr
                     key={rowKey}
                     onClick={() => onRowClick && onRowClick(item)}
+                    tabIndex={onRowClick ? 0 : undefined}
+                    onKeyDown={
+                      onRowClick
+                        ? e => {
+                            // Only when the row itself has focus, so Enter/Space inside a cell's
+                            // button, input or link keeps its own behaviour.
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onRowClick(item);
+                            }
+                          }
+                        : undefined
+                    }
                     style={{
                       borderBottom: '1px solid var(--border-base)',
                       backgroundColor: isSelected

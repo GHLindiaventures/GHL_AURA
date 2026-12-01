@@ -5,6 +5,7 @@ using backend.DTOs.Common;
 using backend.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace backend.Controllers;
 
@@ -51,7 +52,7 @@ public class MfaController : ControllerBase
     [Authorize]
     [ProducesResponseType(typeof(ApiResponse<MfaSetupDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<ApiResponse<MfaSetupDto>>> Setup(CancellationToken ct = default)
+    public async Task<ActionResult<ApiResponse<MfaSetupDto>>> Setup([FromBody] MfaSetupRequestDto? request = null, CancellationToken ct = default)
     {
         var userId = GetCurrentUserId();
         if (userId <= 0) return Unauthorized(ApiResponse<MfaSetupDto>.FailureResult("User not authenticated."));
@@ -59,7 +60,7 @@ public class MfaController : ControllerBase
         var (ip, ua) = GetClientInfo();
         var email = _currentUser.Email ?? User.FindFirst(ClaimTypes.Email)?.Value ?? string.Empty;
 
-        var result = await _mfaService.SetupAsync(userId, email, ip, ua, ct);
+        var result = await _mfaService.SetupAsync(userId, email, ip, ua, request?.CurrentPassword, request?.Code, ct);
         if (!result.Success) return BadRequest(result);
 
         return Ok(result);
@@ -71,6 +72,7 @@ public class MfaController : ControllerBase
     /// </summary>
     [HttpPost("verify-setup")]
     [Authorize]
+    [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(ApiResponse<MfaVerifySetupResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<ApiResponse<MfaVerifySetupResponseDto>>> VerifySetup(
@@ -98,6 +100,7 @@ public class MfaController : ControllerBase
     /// </summary>
     [HttpPost("verify")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(ApiResponse<LoginResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<ApiResponse<LoginResponseDto>>> VerifyLogin(
@@ -126,6 +129,7 @@ public class MfaController : ControllerBase
     /// </summary>
     [HttpPost("recovery")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(ApiResponse<LoginResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<ApiResponse<LoginResponseDto>>> VerifyRecoveryLogin(

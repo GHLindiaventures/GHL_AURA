@@ -47,9 +47,10 @@ public class AuditLogsController : ControllerBase
         var query = _db.AuditLogs.Include(l => l.Company).AsNoTracking().AsQueryable();
 
         // Super admins can see everything; company admins scoped to their tenant
-        if (_currentUser.Role != "super_admin" && _currentUser.CompanyId.HasValue)
+        if (_currentUser.Role != "super_admin")
         {
-            query = query.Where(l => l.CompanyId == _currentUser.CompanyId.Value);
+            var scopedCompanyId = _currentUser.RequireCompanyId();
+            query = query.Where(l => l.CompanyId == scopedCompanyId);
         }
         else if (_currentUser.Role == "super_admin" && !string.IsNullOrWhiteSpace(companyId) && !companyId.Equals("all", StringComparison.OrdinalIgnoreCase))
         {
@@ -327,6 +328,13 @@ public class AuditLogsController : ControllerBase
         return null;
     }
 
+    /// <summary>Action prefixes that only server code writes; clients cannot forge them through POST /api/audit-logs.</summary>
+    private static readonly string[] ReservedServerActions =
+    {
+        "LOGIN", "LOGOUT", "IMPERSONATE", "UPDATE_GLOBAL_CONFIG", "MFA", "PASSWORD", "SESSION", "ROLE", "PERMISSION",
+        "TENANT", "USER_CREATED", "USER_DELETED", "USER_DISABLED", "DELETE_USER", "CREATE_USER", "SECURITY"
+    };
+
     // ── POST /api/audit-logs ──────────────────────────────────────────────────
     [HttpPost]
     [Authorize(Roles = "sales_executive,irm,company_admin,super_admin,admin,ghl_admin")]
@@ -343,7 +351,35 @@ public class AuditLogsController : ControllerBase
             callerUser = await _db.Users.Include(u => u.Company).FirstOrDefaultAsync(u => u.Id == callerId.Value, ct);
         }
 
-        int finalCompanyId = companyId ?? callerUser?.CompanyId ?? 1;
+        // Fail closed: no default tenant for client-written audit entries.
+        int finalCompanyId = companyId ?? callerUser?.CompanyId
+            ?? throw new backend.Middleware.ForbiddenAccessException("Your account is not linked to a company.");
+
+        // Client-written entries may not impersonate server-side security events.
+        var requestedAction = string.IsNullOrWhiteSpace(dto.Action) ? "ACTIVITY" : dto.Action.Trim().ToUpperInvariant();
+        if (requestedAction.Length > 100 || ReservedServerActions.Any(r => requestedAction.StartsWith(r, StringComparison.Ordinal)))
+        {
+            return BadRequest(ApiResponse<AuditLogResponseDto>.FailureResult("This audit action can only be recorded by the server."));
+        }
+        var allowedStatuses = new[] { "success", "failure", "warning", "info" };
+        var requestedStatus = (dto.Status ?? "success").Trim().ToLowerInvariant();
+        if (!allowedStatuses.Contains(requestedStatus)) requestedStatus = "info";
+
+        // Linked lead/customer must belong to the same company (prevents cross-tenant name lookups and bad links).
+        int? safeLeadId = null, safeCustomerId = null;
+        string? linkedName = null;
+        if (dto.LeadId is > 0)
+        {
+            var l = await _db.Leads.AsNoTracking().Where(x => x.Id == dto.LeadId.Value && x.CompanyId == finalCompanyId)
+                .Select(x => new { x.Id, x.Name }).FirstOrDefaultAsync(ct);
+            safeLeadId = l?.Id; linkedName = l?.Name;
+        }
+        if (dto.CustomerId is > 0)
+        {
+            var c = await _db.Customers.AsNoTracking().Where(x => x.Id == dto.CustomerId.Value && x.CompanyId == finalCompanyId)
+                .Select(x => new { x.Id, x.Name }).FirstOrDefaultAsync(ct);
+            safeCustomerId = c?.Id; linkedName ??= c?.Name;
+        }
         var actorName = callerUser?.Name ?? User.FindFirst("name")?.Value ?? "User";
         var actorEmail = callerUser?.Email ?? _currentUser.Email ?? "user@ghl.com";
 
@@ -353,32 +389,22 @@ public class AuditLogsController : ControllerBase
             Timestamp = DateTime.UtcNow,
             ActorName = actorName,
             ActorEmail = actorEmail,
-            Action = string.IsNullOrWhiteSpace(dto.Action) ? "ACTIVITY" : dto.Action.Trim(),
+            Action = requestedAction,
             EntityType = string.IsNullOrWhiteSpace(dto.EntityType) ? "General" : dto.EntityType.Trim(),
             EntityId = dto.EntityId ?? string.Empty,
-            LeadId = dto.LeadId,
-            CustomerId = dto.CustomerId,
+            LeadId = safeLeadId,
+            CustomerId = safeCustomerId,
             Details = dto.Details ?? string.Empty,
             Module = dto.Module,
             IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString(),
             UserAgent = Request.Headers["User-Agent"].ToString(),
-            Status = dto.Status ?? "success"
+            Status = requestedStatus
         };
 
         _db.AuditLogs.Add(log);
         await _db.SaveChangesAsync(ct);
 
-        string? resolvedEntityName = dto.EntityName;
-        if (string.IsNullOrWhiteSpace(resolvedEntityName) && dto.LeadId.HasValue && dto.LeadId.Value > 0)
-        {
-            var l = await _db.Leads.AsNoTracking().FirstOrDefaultAsync(x => x.Id == dto.LeadId.Value, ct);
-            resolvedEntityName = l?.Name;
-        }
-        else if (string.IsNullOrWhiteSpace(resolvedEntityName) && dto.CustomerId.HasValue && dto.CustomerId.Value > 0)
-        {
-            var c = await _db.Customers.AsNoTracking().FirstOrDefaultAsync(x => x.Id == dto.CustomerId.Value, ct);
-            resolvedEntityName = c?.Name;
-        }
+        string? resolvedEntityName = string.IsNullOrWhiteSpace(dto.EntityName) ? linkedName : dto.EntityName;
         if (string.IsNullOrWhiteSpace(resolvedEntityName))
         {
             resolvedEntityName = ExtractPersonNameFromDetails(dto.Details);
@@ -388,7 +414,7 @@ public class AuditLogsController : ControllerBase
         {
             Id = log.Id,
             CompanyId = log.CompanyId,
-            CompanyName = callerUser?.Company?.Name ?? "GHL India Ventures",
+            CompanyName = callerUser?.Company?.Name ?? string.Empty,
             Timestamp = log.Timestamp,
             ActorName = log.ActorName,
             ActorEmail = log.ActorEmail,

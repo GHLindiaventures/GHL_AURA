@@ -25,20 +25,18 @@ public static class ServiceExtensions
         services.AddHttpClient("TwilioApi", c => c.Timeout = TimeSpan.FromSeconds(20));
         services.AddScoped<backend.Services.Implementations.ITwilioMessagingService, backend.Services.Implementations.TwilioMessagingService>();
 
-        var connectionString = configuration.GetConnectionString("DefaultConnection");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            connectionString = configuration["ConnectionStrings:DefaultConnection"]
-                ?? configuration["ConnectionString:DefaultConnection"];
-        }
-        var hasValidConnectionString = !string.IsNullOrWhiteSpace(connectionString) && !connectionString.Equals("InMemory", StringComparison.OrdinalIgnoreCase);
-        var useInMemory = configuration.GetValue<bool>("UseInMemoryDatabase", !hasValidConnectionString) || !hasValidConnectionString;
+        // Fails fast when no connection string is configured. In-memory is used ONLY when explicitly requested.
+        var (useInMemory, connectionString) = ResolveDatabaseConfiguration(configuration);
+        var maxPoolSize = configuration.GetValue<int?>("Database:MaxPoolSize") ?? 50;
+        if (maxPoolSize <= 0) maxPoolSize = 50;
 
         services.AddDbContext<ApplicationDbContext>(options =>
         {
             if (useInMemory)
             {
-                options.UseInMemoryDatabase("NexusSalesDb");
+                options.UseInMemoryDatabase("NexusSalesDb")
+                    // Code paths using BeginTransaction must keep working in isolated in-memory test runs.
+                    .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning));
             }
             else
             {
@@ -49,7 +47,7 @@ public static class ServiceExtensions
                     if (!connectionString!.Contains("Maximum Pool Size", StringComparison.OrdinalIgnoreCase) &&
                         !connectionString.Contains("MaxPoolSize", StringComparison.OrdinalIgnoreCase))
                     {
-                        npgsqlBuilder.MaxPoolSize = 10;
+                        npgsqlBuilder.MaxPoolSize = maxPoolSize;
                     }
                     if (!connectionString.Contains("Minimum Pool Size", StringComparison.OrdinalIgnoreCase) &&
                         !connectionString.Contains("MinPoolSize", StringComparison.OrdinalIgnoreCase))
@@ -99,6 +97,7 @@ public static class ServiceExtensions
         services.AddScoped<IOpportunityRepository, OpportunityRepository>();
 
         // 4. Services
+        services.AddSingleton<ISecurityPolicyProvider, SecurityPolicyProvider>();
         services.AddScoped<IJwtService, JwtService>();
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
@@ -131,8 +130,8 @@ public static class ServiceExtensions
         services.AddScoped<backend.Services.Interfaces.Jamin.IJaminSiteVisitService, backend.Services.Implementations.Jamin.JaminSiteVisitService>();
         services.AddScoped<backend.Services.Interfaces.Jamin.IJaminLeadService, backend.Services.Implementations.Jamin.JaminLeadService>();
         services.AddScoped<backend.Services.Interfaces.Jamin.IJaminProjectService, backend.Services.Implementations.Jamin.JaminProjectService>();
-        services.AddScoped<backend.Services.Interfaces.Jamin.IJaminPlotService, backend.Services.Implementations.Jamin.JaminPlotService>();
-        services.AddScoped<backend.Services.Interfaces.Jamin.IJaminBookingService, backend.Services.Implementations.Jamin.JaminBookingService>();
+        // IJaminPlotService / IJaminBookingService are intentionally NOT registered: no controller or service
+        // injects them (the plot/booking flows go through JaminHoldLedger and the Jamin controllers directly).
 
         // AI Services
         services.Configure<backend.Services.Ai.AiSettings>(configuration.GetSection("Ai"));
@@ -180,5 +179,38 @@ public static class ServiceExtensions
         services.AddValidatorsFromAssemblyContaining<LoginRequestValidator>();
 
         return services;
+    }
+
+    /// <summary>
+    /// Resolves the database provider. In-memory is used only when explicitly requested via
+    /// UseInMemoryDatabase=true or a connection string of "InMemory". A missing/empty connection
+    /// string otherwise throws, so the app never silently runs against a throw-away database.
+    /// </summary>
+    public static (bool UseInMemory, string? ConnectionString) ResolveDatabaseConfiguration(IConfiguration configuration)
+    {
+        var connectionString = configuration.GetConnectionString("DefaultConnection");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            connectionString = configuration["ConnectionStrings:DefaultConnection"]
+                ?? configuration["ConnectionString:DefaultConnection"];
+        }
+
+        var explicitInMemory = configuration.GetValue<bool>("UseInMemoryDatabase")
+            || string.Equals(connectionString?.Trim(), "InMemory", StringComparison.OrdinalIgnoreCase);
+
+        if (explicitInMemory)
+        {
+            return (true, null);
+        }
+
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException(
+                "Database connection string 'ConnectionStrings:DefaultConnection' is not configured. " +
+                "Set it via the ConnectionStrings__DefaultConnection environment variable (or user secrets / backend/.env in Development). " +
+                "To run against a throw-away in-memory database for isolated testing, set UseInMemoryDatabase=true explicitly.");
+        }
+
+        return (false, connectionString);
     }
 }

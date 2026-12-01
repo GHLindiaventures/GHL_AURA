@@ -294,7 +294,7 @@ public class LeadService : ILeadService
 
     public async Task<ApiResponse<PagedResult<LeadResponseDto>>> GetActiveLeadsAsync(LeadFilterDto filter, CancellationToken ct = default)
     {
-        var companyId = _currentUser.CompanyId ?? 1;
+        var companyId = _currentUser.RequireCompanyId();
         await ReconcileLeadsWithProgressedKycsAndDealsAsync(companyId, ct);
 
         var query = GetScopedLeadsQuery(filter);
@@ -919,6 +919,23 @@ public class LeadService : ILeadService
         var previousNotes = lead.Notes;
         var previousAssignedAgentId = lead.AssignedAgentId;
         User? targetUser = null;
+
+        // Validate a reassignment before touching the lead: the target must be an active user of the
+        // lead's company, and only admins/managers may hand a lead to someone other than themselves.
+        if (dto.AssignedAgentId.HasValue && lead.AssignedAgentId != dto.AssignedAgentId.Value)
+        {
+            var callerRole = (_currentUser.Role ?? string.Empty).ToLowerInvariant();
+            var canReassignToOthers = callerRole is "company_admin" or "super_admin" or "admin" or "sales_manager";
+            if (!canReassignToOthers && dto.AssignedAgentId.Value != _currentUser.UserId)
+                return ApiResponse<LeadResponseDto>.FailureResult("Only an admin or manager can assign this lead to another user.");
+
+            var validTarget = await _context.Users.AnyAsync(u =>
+                u.Id == dto.AssignedAgentId.Value &&
+                u.CompanyId == lead.CompanyId &&
+                u.Status == UserStatus.Active, ct);
+            if (!validTarget)
+                return ApiResponse<LeadResponseDto>.FailureResult("The selected user does not exist, is inactive, or belongs to another company.");
+        }
 
         if (dto.Name != null) lead.Name = dto.Name.Trim();
 
@@ -1672,7 +1689,7 @@ public class LeadService : ILeadService
             var actor = await GetActorInfoAsync(_currentUser.UserId, ct);
             _context.AuditLogs.Add(new AuditLog
             {
-                CompanyId = _currentUser.CompanyId ?? 1,
+                CompanyId = _currentUser.RequireCompanyId(),
                 Timestamp = DateTime.UtcNow,
                 ActorName = actor.Name,
                 ActorEmail = actor.Email,

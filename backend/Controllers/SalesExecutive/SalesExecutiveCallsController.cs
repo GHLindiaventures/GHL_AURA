@@ -24,19 +24,25 @@ public class SalesExecutiveCallsController : ControllerBase
     private readonly ICurrentUserService _currentUser;
     private readonly ICallService _callService;
     private readonly IEmailService _emailService;
+    private readonly ITwilioMessagingService _twilioMessaging;
     private readonly IOptions<TwilioSettings> _twilioOptions;
+    private readonly IOptions<SmtpSettings> _smtpOptions;
 
     public SalesExecutiveCallsController(
-        ApplicationDbContext context, 
+        ApplicationDbContext context,
         ICurrentUserService currentUser,
         ICallService callService,
         IEmailService emailService,
-        IOptions<TwilioSettings> twilioOptions)
+        ITwilioMessagingService twilioMessaging,
+        IOptions<TwilioSettings> twilioOptions,
+        IOptions<SmtpSettings> smtpOptions)
     {
+        _smtpOptions = smtpOptions;
         _context = context;
         _currentUser = currentUser;
         _callService = callService;
         _emailService = emailService;
+        _twilioMessaging = twilioMessaging;
         _twilioOptions = twilioOptions;
     }
 
@@ -156,7 +162,7 @@ public class SalesExecutiveCallsController : ControllerBase
             return NotFound(ApiResponse<CallRecordResponseDto>.FailureResult("Call record not found."));
         }
 
-        if (role != "super_admin" && companyId.HasValue && call.CompanyId != companyId.Value)
+        if (role != "super_admin" && (!companyId.HasValue || call.CompanyId != companyId.Value))
         {
             return StatusCode(StatusCodes.Status403Forbidden,
                 ApiResponse<CallRecordResponseDto>.FailureResult("Access denied: You cannot access calls from another company."));
@@ -271,31 +277,43 @@ public class SalesExecutiveCallsController : ControllerBase
     [HttpGet("messaging-channels")]
     public ActionResult<ApiResponse<List<MessagingChannelStatusDto>>> GetMessagingChannels()
     {
+        var smtp = _smtpOptions.Value;
+        var smtpConfigured = !string.IsNullOrWhiteSpace(smtp.Host)
+            && !string.IsNullOrWhiteSpace(smtp.Username)
+            && !string.IsNullOrWhiteSpace(smtp.Password);
         var channels = new List<MessagingChannelStatusDto>
         {
             new MessagingChannelStatusDto
             {
                 Channel = "email",
                 Name = "Email",
-                Configured = true,
-                Provider = "SMTP (smtp.gmail.com)",
-                StatusMessage = "Active and configured via Gmail SMTP."
+                Configured = smtpConfigured,
+                Provider = smtpConfigured ? "SMTP" : "None",
+                StatusMessage = smtpConfigured
+                    ? "Active and configured via SMTP."
+                    : "No SMTP email provider is configured on the backend server."
             },
             new MessagingChannelStatusDto
             {
                 Channel = "sms",
                 Name = "SMS",
-                Configured = false,
-                Provider = "None",
-                StatusMessage = "No SMS gateway provider (e.g., Twilio / AWS SNS) is configured on the backend server."
+                Configured = _twilioMessaging.SmsConfigured,
+                Provider = _twilioMessaging.SmsConfigured ? "Twilio" : "None",
+                StatusMessage = _twilioMessaging.SmsConfigured
+                    ? "Active and configured via Twilio SMS."
+                    : "No SMS gateway provider is configured on the backend server."
             },
             new MessagingChannelStatusDto
             {
                 Channel = "whatsapp",
                 Name = "WhatsApp",
-                Configured = false,
-                Provider = "None",
-                StatusMessage = "No WhatsApp Business API provider is configured on the backend server."
+                Configured = _twilioMessaging.WhatsAppConfigured,
+                Provider = _twilioMessaging.WhatsAppConfigured ? "Twilio" : "None",
+                StatusMessage = _twilioMessaging.WhatsAppConfigured
+                    ? (_twilioMessaging.WhatsAppIsSandbox
+                        ? "Active via Twilio WhatsApp Sandbox (recipients must join sandbox first)."
+                        : "Active and configured via Twilio WhatsApp.")
+                    : "No WhatsApp Business API provider is configured on the backend server."
             }
         };
 
@@ -901,42 +919,66 @@ public class SalesExecutiveCallsController : ControllerBase
 
         var channel = string.IsNullOrWhiteSpace(dto.Channel) ? "email" : dto.Channel.Trim().ToLowerInvariant();
 
-        var recipientEmail = dto.RecipientEmail?.Trim();
-        var recipientPhone = dto.RecipientPhone?.Trim();
-
-        // If contact details not provided in DTO, attempt lookup via CustomerId or LeadId
-        if (string.IsNullOrWhiteSpace(recipientEmail) || string.IsNullOrWhiteSpace(recipientPhone))
+        // All referenced records must belong to the caller's company.
+        Customer? targetCustomer = null;
+        Lead? targetLead = null;
+        GhlDeal? targetDeal = null;
+        if (dto.CustomerId.HasValue)
         {
-            if (dto.CustomerId.HasValue)
-            {
-                var customer = await _context.Customers.FindAsync(new object[] { dto.CustomerId.Value }, ct);
-                if (customer != null)
-                {
-                    if (string.IsNullOrWhiteSpace(recipientEmail) && !string.IsNullOrWhiteSpace(customer.Email))
-                    {
-                        recipientEmail = customer.Email.Trim();
-                    }
-                    if (string.IsNullOrWhiteSpace(recipientPhone) && !string.IsNullOrWhiteSpace(customer.Phone))
-                    {
-                        recipientPhone = customer.Phone.Trim();
-                    }
-                }
-            }
-            if (dto.LeadId.HasValue)
-            {
-                var lead = await _context.Leads.FindAsync(new object[] { dto.LeadId.Value }, ct);
-                if (lead != null)
-                {
-                    if (string.IsNullOrWhiteSpace(recipientEmail) && !string.IsNullOrWhiteSpace(lead.Email))
-                    {
-                        recipientEmail = lead.Email.Trim();
-                    }
-                    if (string.IsNullOrWhiteSpace(recipientPhone) && !string.IsNullOrWhiteSpace(lead.Phone))
-                    {
-                        recipientPhone = lead.Phone.Trim();
-                    }
-                }
-            }
+            targetCustomer = await _context.Customers.FirstOrDefaultAsync(c => c.Id == dto.CustomerId.Value && c.CompanyId == companyId.Value, ct);
+            if (targetCustomer == null)
+                return NotFound(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("Customer not found."));
+        }
+        if (dto.LeadId.HasValue)
+        {
+            targetLead = await _context.Leads.FirstOrDefaultAsync(l => l.Id == dto.LeadId.Value && l.CompanyId == companyId.Value, ct);
+            if (targetLead == null)
+                return NotFound(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("Lead not found."));
+        }
+        if (dto.DealId.HasValue)
+        {
+            targetDeal = await _context.GhlDeals.FirstOrDefaultAsync(d => d.Id == dto.DealId.Value && d.CompanyId == companyId.Value, ct);
+            if (targetDeal == null)
+                return NotFound(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("Deal not found."));
+        }
+        if (targetCustomer == null && targetLead == null && targetDeal == null)
+            return BadRequest(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("A customer, lead or deal must be specified."));
+        if (targetCustomer == null && targetDeal?.CustomerId != null)
+        {
+            targetCustomer = await _context.Customers.FirstOrDefaultAsync(c => c.Id == targetDeal.CustomerId.Value && c.CompanyId == companyId.Value, ct);
+        }
+
+        // The recipient is always a contact on file: a supplied email/phone must match the record (or be omitted).
+        var knownEmails = new[] { targetCustomer?.Email, targetLead?.Email }
+            .Where(e => !string.IsNullOrWhiteSpace(e)).Select(e => e!.Trim()).ToList();
+        var knownPhones = new[] { targetCustomer?.Phone, targetLead?.Phone }
+            .Where(ph => !string.IsNullOrWhiteSpace(ph)).Select(ph => ph!.Trim()).ToList();
+
+        var recipientEmail = dto.RecipientEmail?.Trim();
+        if (!string.IsNullOrWhiteSpace(recipientEmail))
+        {
+            var match = knownEmails.FirstOrDefault(e => string.Equals(e, recipientEmail, StringComparison.OrdinalIgnoreCase));
+            if (match == null)
+                return BadRequest(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("Recipient email must match the email on file for this contact."));
+            recipientEmail = match;
+        }
+        else
+        {
+            recipientEmail = knownEmails.FirstOrDefault();
+        }
+
+        var recipientPhone = dto.RecipientPhone?.Trim();
+        if (!string.IsNullOrWhiteSpace(recipientPhone))
+        {
+            var norm = backend.Helpers.ContactNormalizer.NormalizePhone(recipientPhone);
+            var match = knownPhones.FirstOrDefault(ph => norm != null && backend.Helpers.ContactNormalizer.NormalizePhone(ph) == norm);
+            if (match == null)
+                return BadRequest(ApiResponse<SendCustomerMessageResponseDto>.FailureResult("Recipient phone must match the phone on file for this contact."));
+            recipientPhone = match;
+        }
+        else
+        {
+            recipientPhone = knownPhones.FirstOrDefault();
         }
 
         bool delivered = false;
@@ -1002,34 +1044,39 @@ public class SalesExecutiveCallsController : ControllerBase
                 }
             }
         }
-        else if (channel == "sms")
+        else if (channel == "sms" || channel == "whatsapp")
         {
             effectiveRecipient = recipientPhone;
-            if (string.IsNullOrWhiteSpace(recipientPhone))
+            var normalized = _twilioMessaging.NormalizeNumber(recipientPhone);
+            if (string.IsNullOrWhiteSpace(recipientPhone) || normalized == null)
             {
                 delivered = false;
-                deliveryResult = "SMS delivery unavailable: No phone number on file for this contact.";
+                deliveryResult = $"{channel.ToUpperInvariant()} delivery unavailable: No valid phone number on file for this contact.";
             }
             else
             {
-                // SMS gateway (Twilio, AWS SNS, Msg91) is not configured in backend settings
-                delivered = false;
-                deliveryResult = $"SMS delivery unavailable: No SMS gateway provider is configured on the backend server to deliver to {recipientPhone}.";
-            }
-        }
-        else if (channel == "whatsapp")
-        {
-            effectiveRecipient = recipientPhone;
-            if (string.IsNullOrWhiteSpace(recipientPhone))
-            {
-                delivered = false;
-                deliveryResult = "WhatsApp delivery unavailable: No phone number on file for this contact.";
-            }
-            else
-            {
-                // WhatsApp Business API provider is not configured in backend settings
-                delivered = false;
-                deliveryResult = $"WhatsApp delivery unavailable: No WhatsApp Business API provider is configured on the backend server to deliver to {recipientPhone}.";
+                var sent = await _twilioMessaging.SendAsync(channel, normalized, dto.Message, ct);
+                _context.MessageLogs.Add(new MessageLog
+                {
+                    CompanyId = companyId.Value,
+                    Channel = channel,
+                    ToNumber = normalized,
+                    FromNumber = sent.FromNumber ?? string.Empty,
+                    Body = dto.Message,
+                    Status = sent.Success ? sent.Status : "failed",
+                    TwilioSid = sent.Sid,
+                    ErrorCode = sent.ErrorCode,
+                    ErrorMessage = sent.ErrorMessage,
+                    LeadId = dto.LeadId,
+                    CustomerId = dto.CustomerId,
+                    SentById = _currentUser.UserId,
+                    SentByName = senderName,
+                    CreatedAt = DateTime.UtcNow
+                });
+                delivered = sent.Success;
+                deliveryResult = sent.Success
+                    ? $"{channel.ToUpperInvariant()} queued via Twilio (SID: {sent.Sid})."
+                    : $"{channel.ToUpperInvariant()} dispatch failed: {sent.ErrorMessage ?? "Twilio error"}";
             }
         }
         else
@@ -1045,7 +1092,7 @@ public class SalesExecutiveCallsController : ControllerBase
 
         if (dto.CustomerId.HasValue)
         {
-            var customer = await _context.Customers.FindAsync(new object[] { dto.CustomerId.Value }, ct);
+            var customer = targetCustomer;
             if (customer != null)
             {
                 customer.Notes = string.IsNullOrWhiteSpace(customer.Notes)
@@ -1057,7 +1104,7 @@ public class SalesExecutiveCallsController : ControllerBase
 
         if (dto.LeadId.HasValue)
         {
-            var lead = await _context.Leads.FindAsync(new object[] { dto.LeadId.Value }, ct);
+            var lead = targetLead;
             if (lead != null)
             {
                 lead.Notes = string.IsNullOrWhiteSpace(lead.Notes)
@@ -1070,7 +1117,7 @@ public class SalesExecutiveCallsController : ControllerBase
         GhlDeal? deal = null;
         if (dto.DealId.HasValue)
         {
-            deal = await _context.GhlDeals.FindAsync(new object[] { dto.DealId.Value }, ct);
+            deal = targetDeal;
         }
         else if (dto.CustomerId.HasValue)
         {

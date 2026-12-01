@@ -1,5 +1,4 @@
-import { getAuthHeaders } from '../utils/authHeaders';
-import { apiUrl } from '../utils/apiUrl';
+import { apiClient } from './apiClient';
 
 export interface KycReviewData {
   refId: string;
@@ -150,12 +149,9 @@ export async function patchKycStatus(
     checklist?: KycChecklist;
   }
 ): Promise<any> {
-  const response = await fetch(apiUrl(`/irm/kyc/${kycId}/status`), {
+  const response = await apiClient.fetchRaw(`/irm/kyc/${kycId}/status`, {
     method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-      ...getAuthHeaders()
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
   // Error responses (502/429/HTML) are not always JSON: never let a parse error hide the real status.

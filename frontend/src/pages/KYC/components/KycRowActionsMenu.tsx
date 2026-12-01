@@ -10,9 +10,8 @@ import {
   Edit3,
 } from 'lucide-react';
 import { Deal } from '../../../types';
-import { getAuthHeaders } from '../../../utils/authHeaders';
-import { apiUrl } from '../../../utils/apiUrl';
 import './KycLinkComponents.css';
+import { apiClient } from '../../../services/apiClient';
 
 interface KycRowActionsMenuProps {
   deal: Deal;
@@ -100,7 +99,7 @@ export const KycRowActionsMenu: React.FC<KycRowActionsMenuProps> = ({
     try {
       const kycId = (deal as any).kycId || (deal as any).kycRecordId;
       if (kycId) {
-        const res = await fetch(apiUrl(`/irm/kyc/${kycId}`), { headers: getAuthHeaders() });
+        const res = await apiClient.fetchRaw(`/irm/kyc/${kycId}`);
         if (res.ok) {
           const json = await res.json();
           if (json?.success && json?.data?.kycLinkToken) {
@@ -113,12 +112,9 @@ export const KycRowActionsMenu: React.FC<KycRowActionsMenuProps> = ({
       }
 
       // If no token on KYC yet, fetch/create real link from backend
-      const sendRes = await fetch(apiUrl('/irm/kyc/send-link'), {
+      const sendRes = await apiClient.fetchRaw('/irm/kyc/send-link', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(),
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           dealId: deal.id,
           investorId: deal.customerId || deal.id,
@@ -150,12 +146,9 @@ export const KycRowActionsMenu: React.FC<KycRowActionsMenuProps> = ({
         onShowToast(`No active KYC link to revoke for ${deal.customerName}`);
         return;
       }
-      const res = await fetch(apiUrl(`/irm/kyc/${kycId}/revoke-link`), {
+      const res = await apiClient.fetchRaw(`/irm/kyc/${kycId}/revoke-link`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(),
-        },
+        headers: { 'Content-Type': 'application/json' },
       });
       const json = await res.json();
       if (res.ok && json?.success) {

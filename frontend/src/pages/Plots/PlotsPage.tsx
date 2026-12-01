@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Grid, RefreshCw, Plus, Map, Maximize2, Minimize2, ZoomIn, ZoomOut, RotateCcw, RotateCw, X, Image as ImageIcon, Compass, Layers, ShieldCheck, Edit3, Trash2, MapPin } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { StatusChip } from '../../components/common/StatusChip';
+import { ErrorAlertBanner } from '../../components/common/ErrorAlertBanner';
 import { Modal } from '../../components/common/Modal';
 import { BlueprintViewerModal } from '../../components/common/BlueprintViewerModal';
 import { PlotLayoutViewer, type LayoutPlot } from '../../components/common/PlotLayoutViewer';
@@ -302,6 +303,8 @@ export const PlotsPage: React.FC = () => {
     return () => { cancelled = true; };
   }, [pickProjectId]);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const loadData = async (projId?: string, silent = false) => {
     if (!silent) setLoading(true);
     try {
@@ -309,32 +312,34 @@ export const PlotsPage: React.FC = () => {
         jaminApiService.getProjects(),
         jaminApiService.getPlots(projId || undefined),
       ]);
+      setLoadError(null);
       setProjects(projList);
       if (projList.length > 0 && (!selectedProject || !projList.some(p => String(p.id) === String(selectedProject))) && !projId) {
         setSelectedProject(String(projList[0].id));
       }
       setPlots([...plotList].sort(comparePlotNumbers));
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load plots/projects from backend', err);
+      setLoadError(err?.message || 'Unable to refresh plot inventory from server.');
     } finally {
       if (!silent) setLoading(false);
     }
   };
 
   // Keep the inventory live: refresh quietly when a booking/hold changes elsewhere (cancel, verify, expiry),
-  // when the tab regains focus, and on a short timer - so a cancelled booking frees its plot without a reload.
+  // when the tab regains focus, and on a 30s timer - so a cancelled booking frees its plot without a reload.
   const latestRef = React.useRef({ selectedProject, pickProjectId });
   latestRef.current = { selectedProject, pickProjectId };
   useEffect(() => {
     const refresh = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (document.hidden || document.visibilityState === 'hidden') return;
       void loadData(latestRef.current.pickProjectId || latestRef.current.selectedProject || undefined, true);
     };
     const events = ['jamin_inventory_changed', 'nexus_storage_updated'];
     events.forEach(e => window.addEventListener(e, refresh));
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
-    const timer = window.setInterval(refresh, 20000);
+    const timer = window.setInterval(refresh, 30000);
     return () => {
       events.forEach(e => window.removeEventListener(e, refresh));
       window.removeEventListener('focus', refresh);
@@ -1006,6 +1011,10 @@ export const PlotsPage: React.FC = () => {
 
   return (
     <div className="plots-page-container">
+      <ErrorAlertBanner
+        message={loadError}
+        onRetry={() => loadData(latestRef.current.pickProjectId || latestRef.current.selectedProject || undefined)}
+      />
       {pickMode && (
         <div
           role="status"

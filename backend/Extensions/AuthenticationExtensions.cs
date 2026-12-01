@@ -8,7 +8,7 @@ namespace backend.Extensions;
 
 public static class AuthenticationExtensions
 {
-    public static IServiceCollection AddJwtAuthentication(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddJwtAuthentication(this IServiceCollection services, IConfiguration configuration, IHostEnvironment? environment = null)
     {
         var jwtSettings = configuration.GetSection(JwtSettings.SectionName).Get<JwtSettings>() 
                           ?? throw new InvalidOperationException("JwtSettings section is missing in configuration.");
@@ -30,7 +30,8 @@ public static class AuthenticationExtensions
             var issuer = string.IsNullOrWhiteSpace(jwtSettings.Issuer) ? "NexusSalesApi" : jwtSettings.Issuer;
             var audience = string.IsNullOrWhiteSpace(jwtSettings.Audience) ? "NexusSalesClient" : jwtSettings.Audience;
 
-            options.RequireHttpsMetadata = false;
+            // HTTPS metadata is only relaxed for local Development.
+            options.RequireHttpsMetadata = !(environment?.IsDevelopment() ?? false);
             options.SaveToken = true;
             options.TokenValidationParameters = new TokenValidationParameters
             {
@@ -78,6 +79,29 @@ public static class AuthenticationExtensions
 
                         // Enforce Tenant Suspension: Non-super-admins cannot access if tenant is suspended
                         var roleCode = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value?.ToLowerInvariant();
+                        var isSuperAdminToken = context.Principal?.Claims.Any(c =>
+                            c.Type == System.Security.Claims.ClaimTypes.Role && string.Equals(c.Value, "super_admin", StringComparison.OrdinalIgnoreCase)) == true;
+
+                        // Tenant isolation choke point: every non-super-admin token must carry a company claim that
+                        // matches the user's CURRENT company. Downstream "if (companyId.HasValue)" filters therefore
+                        // can never be skipped, and a token minted before a user moved company stops working.
+                        if (!isSuperAdminToken)
+                        {
+                            var companyClaim = context.Principal?.FindFirst("company_id")?.Value;
+                            if (!user.CompanyId.HasValue
+                                || !int.TryParse(companyClaim, out var claimedCompanyId)
+                                || claimedCompanyId != user.CompanyId.Value)
+                            {
+                                context.Fail("Your session is not linked to a valid company. Please sign in again.");
+                                return;
+                            }
+                        }
+                        else if (!string.Equals(user.Role?.Code, "super_admin", StringComparison.OrdinalIgnoreCase))
+                        {
+                            // A super_admin claim on a user whose role is no longer super_admin (demoted after sign-in).
+                            context.Fail("Your role has changed. Please sign in again.");
+                            return;
+                        }
                         if (user.CompanyId.HasValue && roleCode != "super_admin")
                         {
                             var tenant = user.Company;
@@ -89,19 +113,46 @@ public static class AuthenticationExtensions
                         }
 
                         // Enforce Session Revocation: Check if this specific JWT Jti token was revoked (lean projection)
+                        // Every token must map to an active session row (login, MFA and impersonation all create
+                        // one), so any token can be revoked: logout, "sign out everywhere", password reset, admin kill.
                         var jti = context.Principal?.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Jti)?.Value;
-                        if (!string.IsNullOrEmpty(jti))
+                        if (string.IsNullOrEmpty(jti))
                         {
-                            var session = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
-                                dbContext.UserSessions.AsNoTracking()
-                                    .Where(s => s.TokenId == jti)
-                                    .Select(s => new { s.IsActive, s.RevokedAt }));
+                            context.Fail("Invalid session. Please sign in again.");
+                            return;
+                        }
 
-                            if (session != null && (!session.IsActive || session.RevokedAt.HasValue))
-                            {
-                                context.Fail("This session has been revoked. Please sign in again.");
-                                return;
-                            }
+                        var session = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
+                            dbContext.UserSessions.AsNoTracking()
+                                .Where(s => s.TokenId == jti && s.UserId == userId)
+                                .Select(s => new { s.IsActive, s.RevokedAt, s.LastActivityAt }));
+
+                        if (session == null || !session.IsActive || session.RevokedAt.HasValue)
+                        {
+                            context.Fail("This session has been revoked. Please sign in again.");
+                            return;
+                        }
+
+                        // Idle timeout (Super Admin > Global Configuration > Session timeout).
+                        var policy = context.HttpContext.RequestServices.GetRequiredService<backend.Services.Interfaces.ISecurityPolicyProvider>();
+                        var idleMinutes = (await policy.GetAsync(context.HttpContext.RequestAborted)).SessionTimeoutMinutes;
+                        if (idleMinutes > 0 && session.LastActivityAt < DateTime.UtcNow.AddMinutes(-idleMinutes))
+                        {
+                            await Microsoft.EntityFrameworkCore.RelationalQueryableExtensions.ExecuteUpdateAsync(
+                                dbContext.UserSessions.Where(s => s.TokenId == jti),
+                                set => set.SetProperty(s => s.IsActive, false)
+                                          .SetProperty(s => s.RevokedAt, DateTime.UtcNow)
+                                          .SetProperty(s => s.RevokedReason, "Idle timeout"));
+                            context.Fail("Your session expired after a period of inactivity. Please sign in again.");
+                            return;
+                        }
+
+                        // Touch LastActivityAt at most once a minute to keep write load low.
+                        if (session.LastActivityAt < DateTime.UtcNow.AddMinutes(-1))
+                        {
+                            await Microsoft.EntityFrameworkCore.RelationalQueryableExtensions.ExecuteUpdateAsync(
+                                dbContext.UserSessions.Where(s => s.TokenId == jti),
+                                set => set.SetProperty(s => s.LastActivityAt, DateTime.UtcNow));
                         }
 
                         // Zero out sensitive credentials before caching in request scope

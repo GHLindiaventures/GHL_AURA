@@ -184,7 +184,7 @@ export const CompanyUsersPage: React.FC = () => {
       : (SYSTEM_ROLES[inviteRole] || SYSTEM_ROLES.sales_executive);
     const isInstant = creationMode === 'instant_password';
     const tempPass = isInstant
-      ? `Nexus#${getSecureRandomInt(1000, 9999)}`
+      ? `GHLAura#${getSecureRandomInt(1000, 9999)}`
       : undefined;
 
     const newUser: User = {
@@ -217,7 +217,7 @@ export const CompanyUsersPage: React.FC = () => {
       id: `aud-${Date.now()}`,
       timestamp: 'Just now',
       actorName: user?.name || 'Company Admin',
-      actorEmail: user?.email || 'admin@nexus.com',
+      actorEmail: user?.email || 'admin@ghlaura.com',
       action: isInstant ? 'USER_PROVISIONED' : 'USER_INVITED',
       entityType: 'User',
       entityId: createdUser?.id || newUser.id,
@@ -288,7 +288,7 @@ export const CompanyUsersPage: React.FC = () => {
       id: `aud-${Date.now()}`,
       timestamp: 'Just now',
       actorName: user?.name || 'Company Admin',
-      actorEmail: user?.email || 'admin@nexus.com',
+      actorEmail: user?.email || 'admin@ghlaura.com',
       action: 'USER_UPDATED',
       entityType: 'User',
       entityId: updated.id,
@@ -341,7 +341,7 @@ export const CompanyUsersPage: React.FC = () => {
       id: `aud-${Date.now()}`,
       timestamp: 'Just now',
       actorName: user?.name || 'Company Admin',
-      actorEmail: user?.email || 'admin@nexus.com',
+      actorEmail: user?.email || 'admin@ghlaura.com',
       action: 'USER_PASSWORD_RESET',
       entityType: 'User',
       entityId: u.id,
@@ -386,7 +386,7 @@ export const CompanyUsersPage: React.FC = () => {
       id: `aud-${Date.now()}`,
       timestamp: 'Just now',
       actorName: user?.name || 'Company Admin',
-      actorEmail: user?.email || 'admin@nexus.com',
+      actorEmail: user?.email || 'admin@ghlaura.com',
       action: 'INVITATION_RESENT',
       entityType: 'User',
       entityId: u.id,
@@ -412,7 +412,7 @@ export const CompanyUsersPage: React.FC = () => {
       id: `aud-${Date.now()}`,
       timestamp: 'Just now',
       actorName: user?.name || 'Company Admin',
-      actorEmail: user?.email || 'admin@nexus.com',
+      actorEmail: user?.email || 'admin@ghlaura.com',
       action: 'INVITATION_REVOKED',
       entityType: 'User',
       entityId: u.id,
@@ -438,7 +438,7 @@ export const CompanyUsersPage: React.FC = () => {
       id: `aud-${Date.now()}`,
       timestamp: 'Just now',
       actorName: user?.name || 'Company Admin',
-      actorEmail: user?.email || 'admin@nexus.com',
+      actorEmail: user?.email || 'admin@ghlaura.com',
       action: 'USER_DEACTIVATED',
       entityType: 'User',
       entityId: u.id,
@@ -462,7 +462,7 @@ export const CompanyUsersPage: React.FC = () => {
       id: `aud-${Date.now()}`,
       timestamp: 'Just now',
       actorName: user?.name || 'Company Admin',
-      actorEmail: user?.email || 'admin@nexus.com',
+      actorEmail: user?.email || 'admin@ghlaura.com',
       action: 'USER_REACTIVATED',
       entityType: 'User',
       entityId: u.id,
@@ -599,7 +599,7 @@ export const CompanyUsersPage: React.FC = () => {
         id: `aud-${Date.now()}`,
         timestamp: 'Just now',
         actorName: user?.name || 'Company Admin',
-        actorEmail: user?.email || 'admin@nexus.com',
+        actorEmail: user?.email || 'admin@ghlaura.com',
         action: deleteSuccessorUserId ? 'USER_DELETED_WITH_HANDOVER' : 'USER_DELETED',
         entityType: 'User',
         entityId: deleteModalUser.id,

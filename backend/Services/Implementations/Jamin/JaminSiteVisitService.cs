@@ -505,7 +505,7 @@ public class JaminSiteVisitService : IJaminSiteVisitService
         Lead? leadToUpdate = null;
         if (dto.LeadId.HasValue && dto.LeadId.Value > 0)
         {
-            leadToUpdate = await _context.Leads.FirstOrDefaultAsync(l => l.Id == dto.LeadId.Value, ct);
+            leadToUpdate = await _context.Leads.FirstOrDefaultAsync(l => l.Id == dto.LeadId.Value && l.CompanyId == JaminTenantId, ct);
         }
         if (leadToUpdate != null && leadToUpdate.Status != "Converted" && leadToUpdate.Status != "Booking In Progress")
         {
@@ -560,7 +560,7 @@ public class JaminSiteVisitService : IJaminSiteVisitService
         Lead? confirmLead = null;
         if (visit.LeadId.HasValue && visit.LeadId.Value > 0)
         {
-            confirmLead = await _context.Leads.FirstOrDefaultAsync(l => l.Id == visit.LeadId.Value, ct);
+            confirmLead = await _context.Leads.FirstOrDefaultAsync(l => l.Id == visit.LeadId.Value && l.CompanyId == JaminTenantId, ct);
         }
         if (confirmLead != null && confirmLead.Status != "Converted" && confirmLead.Status != "Booking In Progress")
         {
@@ -606,7 +606,7 @@ public class JaminSiteVisitService : IJaminSiteVisitService
             Lead? completeLead = null;
             if (visit.LeadId.HasValue && visit.LeadId.Value > 0)
             {
-                completeLead = await _context.Leads.FirstOrDefaultAsync(l => l.Id == visit.LeadId.Value, ct);
+                completeLead = await _context.Leads.FirstOrDefaultAsync(l => l.Id == visit.LeadId.Value && l.CompanyId == JaminTenantId, ct);
             }
             if (completeLead != null && completeLead.Status != "Converted" && completeLead.Status != "Booking In Progress")
             {
@@ -774,7 +774,7 @@ public class JaminSiteVisitService : IJaminSiteVisitService
             Lead? updateLead = null;
             if (visit.LeadId.HasValue && visit.LeadId.Value > 0)
             {
-                updateLead = await _context.Leads.FirstOrDefaultAsync(l => l.Id == visit.LeadId.Value, ct);
+                updateLead = await _context.Leads.FirstOrDefaultAsync(l => l.Id == visit.LeadId.Value && l.CompanyId == JaminTenantId, ct);
             }
             if (updateLead != null && updateLead.Status != "Converted" && updateLead.Status != "Booking In Progress")
             {

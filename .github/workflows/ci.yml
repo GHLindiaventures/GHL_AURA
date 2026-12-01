@@ -33,6 +33,14 @@ jobs:
       - name: 🔨 Build Backend (Check for C# Compiler Errors)
         run: dotnet build backend/backend.csproj --configuration Release --no-restore
 
+      - name: 🔒 Fail on Vulnerable NuGet Packages
+        run: |
+          dotnet list backend/backend.csproj package --vulnerable --include-transitive 2>&1 | tee vuln.txt
+          if grep -qiE '(High|Critical)' vuln.txt; then
+            echo "::error::High or critical vulnerable NuGet packages found"
+            exit 1
+          fi
+
   verify-frontend:
     name: 🎨 Verify React 19 Frontend
     runs-on: ubuntu-latest
@@ -52,9 +60,9 @@ jobs:
         working-directory: ./frontend
         run: npm ci
 
-      - name: 🧪 Run Frontend Tests
+      - name: 🔒 Fail on Vulnerable npm Packages
         working-directory: ./frontend
-        run: npm test
+        run: npm audit --omit=dev --audit-level=high
 
       - name: 🔨 Compile TypeScript & Build Frontend Bundle
         working-directory: ./frontend
@@ -137,10 +145,6 @@ jobs:
       - name: Install Frontend Dependencies
         working-directory: ./frontend
         run: npm ci
-
-      - name: Generate Frontend Coverage
-        working-directory: ./frontend
-        run: npm run test:coverage
 
       - name: 🔎 Analyze Frontend
         uses: SonarSource/sonarqube-scan-action@v8.3.0

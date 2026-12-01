@@ -12,8 +12,6 @@ export const routeToPath = (route: string, isSuperAdmin: boolean): string => {
         return '/users';
       case 'admin-roles':
         return '/roles';
-      case 'admin-features':
-        return '/features';
       case 'admin-call-config':
         return '/settings';
       case 'admin-audit':
@@ -22,9 +20,6 @@ export const routeToPath = (route: string, isSuperAdmin: boolean): string => {
         return '/security';
       case 'admin-documents':
         return '/documents';
-      case 'admin-converted-customers':
-      case 'converted-customers':
-        return '/converted-customers';
       case 'admin-tickets':
         return '/tickets';
       case 'admin-system':
@@ -76,8 +71,6 @@ export const pathToRoute = (pathname: string, isSuperAdmin: boolean): string => 
         return 'admin-users';
       case '/roles':
         return 'admin-roles';
-      case '/features':
-        return 'admin-features';
       case '/settings':
       case '/call-config':
         return 'admin-call-config';
@@ -87,8 +80,6 @@ export const pathToRoute = (pathname: string, isSuperAdmin: boolean): string => 
         return 'admin-audit';
       case '/security':
         return 'admin-security';
-      case '/converted-customers':
-        return 'admin-converted-customers';
       case '/tickets':
         return 'admin-tickets';
       case '/system-health':
@@ -132,75 +123,74 @@ import { AuthLayout } from './layouts/AuthLayout';
 import { SalesLayout } from './layouts/SalesLayout';
 import { AdminLayout } from './layouts/AdminLayout';
 
-// Sales Core Pages
-import { DashboardPage } from './pages/Dashboard/DashboardPage';
-import { LeadsPage } from './pages/Leads/LeadsPage';
-import { CustomersPage } from './pages/Customers/CustomersPage';
-import { PipelinePage } from './pages/Pipeline/PipelinePage';
-import { JaminAdminKanbanBoard } from './components/admin/JaminAdminKanbanBoard';
-import { DealsPage } from './pages/Deals/DealsPage';
-import { FollowupsPage } from './pages/Followups/FollowupsPage';
-import { CallCenterPage } from './pages/CallCenter/CallCenterPage';
-import { CallHistoryPage } from './pages/CallHistory/CallHistoryPage';
-import { CallSettingsPage } from './pages/CallSettings/CallSettingsPage';
-import { ReportsPage } from './pages/Reports/ReportsPage';
-import { NotificationsPage } from './pages/Notifications/NotificationsPage';
-import { NotInterestedPage } from './pages/NotInterested/NotInterestedPage';
-import { JunkPage } from './pages/Junk/JunkPage';
-import { ChatPage } from './pages/Chat/ChatPage';
-import { ProfilePage } from './pages/Profile/ProfilePage';
+const lazyNamed = <T extends React.ComponentType<any>>(
+  factory: () => Promise<Record<string, any>>,
+  exportName: string
+): React.LazyExoticComponent<T> =>
+  React.lazy(() => factory().then(mod => ({ default: mod[exportName] as T })));
 
-const PlaceholderPage = ({ title }: { title: string }) => (
-  <div style={{ padding: 24, textAlign: 'center' }}>
-    <h2>{title}</h2>
-    <p>This module is coming soon.</p>
-  </div>
-);
+// Sales Core Pages
+const DashboardPage = lazyNamed(() => import('./pages/Dashboard/DashboardPage'), 'DashboardPage');
+const LeadsPage = lazyNamed(() => import('./pages/Leads/LeadsPage'), 'LeadsPage');
+const CustomersPage = lazyNamed(() => import('./pages/Customers/CustomersPage'), 'CustomersPage');
+const PipelinePage = lazyNamed(() => import('./pages/Pipeline/PipelinePage'), 'PipelinePage');
+const JaminAdminKanbanBoard = lazyNamed(() => import('./components/admin/JaminAdminKanbanBoard'), 'JaminAdminKanbanBoard');
+const DealsPage = lazyNamed(() => import('./pages/Deals/DealsPage'), 'DealsPage');
+const FollowupsPage = lazyNamed(() => import('./pages/Followups/FollowupsPage'), 'FollowupsPage');
+const CallCenterPage = lazyNamed(() => import('./pages/CallCenter/CallCenterPage'), 'CallCenterPage');
+const CallHistoryPage = lazyNamed(() => import('./pages/CallHistory/CallHistoryPage'), 'CallHistoryPage');
+const CallSettingsPage = lazyNamed(() => import('./pages/CallSettings/CallSettingsPage'), 'CallSettingsPage');
+const ReportsPage = lazyNamed(() => import('./pages/Reports/ReportsPage'), 'ReportsPage');
+const NotificationsPage = lazyNamed(() => import('./pages/Notifications/NotificationsPage'), 'NotificationsPage');
+const NotInterestedPage = lazyNamed(() => import('./pages/NotInterested/NotInterestedPage'), 'NotInterestedPage');
+const JunkPage = lazyNamed(() => import('./pages/Junk/JunkPage'), 'JunkPage');
+const ChatPage = lazyNamed(() => import('./pages/Chat/ChatPage'), 'ChatPage');
+const ProfilePage = lazyNamed(() => import('./pages/Profile/ProfilePage'), 'ProfilePage');
 
 // Tenant Specific: Jamin
-import { ProjectsPage } from './pages/Properties/ProjectsPage';
-import { PlotsPage } from './pages/Plots/PlotsPage';
-import { SiteVisitsPage } from './pages/SiteVisits/SiteVisitsPage';
-import { BookingsPage } from './pages/Bookings/BookingsPage';
+const ProjectsPage = lazyNamed(() => import('./pages/Properties/ProjectsPage'), 'ProjectsPage');
+const PlotsPage = lazyNamed(() => import('./pages/Plots/PlotsPage'), 'PlotsPage');
+const SiteVisitsPage = lazyNamed(() => import('./pages/SiteVisits/SiteVisitsPage'), 'SiteVisitsPage');
+const BookingsPage = lazyNamed(() => import('./pages/Bookings/BookingsPage'), 'BookingsPage');
 
 // Tenant Specific: GHL
-import { InvestorsPage } from './pages/Investors/InvestorsPage';
-import { ConsultationsPage } from './pages/Consultations/ConsultationsPage';
-import { OpportunitiesPage } from './pages/InvestmentOpportunities/OpportunitiesPage';
-import { AssignedLeadsPage } from './pages/AssignedLeads/AssignedLeadsPage';
-import { PendingLeadsPage } from './pages/PendingLeads/PendingLeadsPage';
-import { ArchivedLeadsPage } from './pages/ArchivedLeads/ArchivedLeadsPage';
-import { KYCPage } from './pages/KYC/KYCPage';
-import { IrmOtherPage } from './pages/IrmOther/IrmOtherPage';
-import { AllLeadsPage } from './pages/Irm/AllLeadsPage';
+const InvestorsPage = lazyNamed(() => import('./pages/Investors/InvestorsPage'), 'InvestorsPage');
+const ConsultationsPage = lazyNamed(() => import('./pages/Consultations/ConsultationsPage'), 'ConsultationsPage');
+const OpportunitiesPage = lazyNamed(() => import('./pages/InvestmentOpportunities/OpportunitiesPage'), 'OpportunitiesPage');
+const AssignedLeadsPage = lazyNamed(() => import('./pages/AssignedLeads/AssignedLeadsPage'), 'AssignedLeadsPage');
+const PendingLeadsPage = lazyNamed(() => import('./pages/PendingLeads/PendingLeadsPage'), 'PendingLeadsPage');
+const ArchivedLeadsPage = lazyNamed(() => import('./pages/ArchivedLeads/ArchivedLeadsPage'), 'ArchivedLeadsPage');
+const KYCPage = lazyNamed(() => import('./pages/KYC/KYCPage'), 'KYCPage');
+const IrmOtherPage = lazyNamed(() => import('./pages/IrmOther/IrmOtherPage'), 'IrmOtherPage');
+const AllLeadsPage = lazyNamed(() => import('./pages/Irm/AllLeadsPage'), 'AllLeadsPage');
 
 // Company Admin
-import { CompanyUsersPage } from './pages/Company/CompanyUsersPage';
-import { CompanyDocumentsPage } from './pages/Company/CompanyDocumentsPage';
-import { LeaveRequestsPage } from './pages/Company/LeaveRequestsPage';
-import { WorkHandoverPage } from './pages/Company/WorkHandoverPage';
-import { CompanySettingsPage } from './pages/Company/CompanySettingsPage';
-import { CompanyAuditPage } from './pages/Company/CompanyAuditPage';
-import { SmartyAIPage } from './pages/AI/SmartyAIPage';
+const CompanyUsersPage = lazyNamed(() => import('./pages/Company/CompanyUsersPage'), 'CompanyUsersPage');
+const CompanyDocumentsPage = lazyNamed(() => import('./pages/Company/CompanyDocumentsPage'), 'CompanyDocumentsPage');
+const LeaveRequestsPage = lazyNamed(() => import('./pages/Company/LeaveRequestsPage'), 'LeaveRequestsPage');
+const WorkHandoverPage = lazyNamed(() => import('./pages/Company/WorkHandoverPage'), 'WorkHandoverPage');
+const CompanySettingsPage = lazyNamed(() => import('./pages/Company/CompanySettingsPage'), 'CompanySettingsPage');
+const CompanyAuditPage = lazyNamed(() => import('./pages/Company/CompanyAuditPage'), 'CompanyAuditPage');
+const SmartyAIPage = lazyNamed(() => import('./pages/AI/SmartyAIPage'), 'SmartyAIPage');
 
 // Super Admin Platform Pages
-import { PlatformDashboardPage } from './pages/Admin/Dashboard/PlatformDashboardPage';
-import { CompaniesPage } from './pages/Admin/Companies/CompaniesPage';
-import { PlatformUsersPage } from './pages/Admin/Users/PlatformUsersPage';
-import { PlatformRolesPage } from './pages/Admin/Roles/PlatformRolesPage';
-import { PlatformFeaturesPage } from './pages/Admin/Features/PlatformFeaturesPage';
-import { PlatformCallConfigPage } from './pages/Admin/CallConfig/PlatformCallConfigPage';
-import { PlatformDocumentsPage } from './pages/Admin/Documents/PlatformDocumentsPage';
-import { PlatformAuditPage } from './pages/Admin/Audit/PlatformAuditPage';
-import { PlatformSystemPage } from './pages/Admin/System/PlatformSystemPage';
-import { PlatformSecurityPage } from './pages/Admin/Security/PlatformSecurityPage';
-import { PlatformTicketsPage } from './pages/Admin/Tickets/PlatformTicketsPage';
-import { ConvertedCustomersPage } from './pages/Admin/Customers/ConvertedCustomersPage';
-import { PlatformLeadsPage } from './pages/Admin/Leads/PlatformLeadsPage';
-import { TenantSupportPage } from './pages/Support/TenantSupportPage';
+const PlatformDashboardPage = lazyNamed(() => import('./pages/Admin/Dashboard/PlatformDashboardPage'), 'PlatformDashboardPage');
+const CompaniesPage = lazyNamed(() => import('./pages/Admin/Companies/CompaniesPage'), 'CompaniesPage');
+const PlatformUsersPage = lazyNamed(() => import('./pages/Admin/Users/PlatformUsersPage'), 'PlatformUsersPage');
+const PlatformRolesPage = lazyNamed(() => import('./pages/Admin/Roles/PlatformRolesPage'), 'PlatformRolesPage');
+const PlatformCallConfigPage = lazyNamed(() => import('./pages/Admin/CallConfig/PlatformCallConfigPage'), 'PlatformCallConfigPage');
+const PlatformDocumentsPage = lazyNamed(() => import('./pages/Admin/Documents/PlatformDocumentsPage'), 'PlatformDocumentsPage');
+const PlatformAuditPage = lazyNamed(() => import('./pages/Admin/Audit/PlatformAuditPage'), 'PlatformAuditPage');
+const PlatformSystemPage = lazyNamed(() => import('./pages/Admin/System/PlatformSystemPage'), 'PlatformSystemPage');
+const PlatformSecurityPage = lazyNamed(() => import('./pages/Admin/Security/PlatformSecurityPage'), 'PlatformSecurityPage');
+const PlatformTicketsPage = lazyNamed(() => import('./pages/Admin/Tickets/PlatformTicketsPage'), 'PlatformTicketsPage');
+const ConvertedCustomersPage = lazyNamed(() => import('./pages/Admin/Customers/ConvertedCustomersPage'), 'ConvertedCustomersPage');
+const PlatformLeadsPage = lazyNamed(() => import('./pages/Admin/Leads/PlatformLeadsPage'), 'PlatformLeadsPage');
+const TenantSupportPage = lazyNamed(() => import('./pages/Support/TenantSupportPage'), 'TenantSupportPage');
 import { signalRService } from './services/signalRService';
 
-import { ProtectedRoute } from './components/common/Guards';
+import { ProtectedRoute, RouteStatusView } from './components/common/Guards';
+import { AccountSetupGate } from './components/auth/AccountSetupGate';
 import { Modal } from './components/common/Modal';
 import { ImpersonationBanner } from './components/common/ImpersonationBanner';
 import { storageService } from './services/storageService';
@@ -226,7 +216,7 @@ export const App: React.FC = () => {
     localStorage.removeItem('nexus_dev_leads');
   }, []);
 
-  const { isAuthenticated, isSuperAdmin, tenant, user } = useAuth();
+  const { isAuthenticated, isSuperAdmin, tenant, user, requiredAccountAction } = useAuth();
   const [currentRoute, setCurrentRoute] = useState<string>(() => {
     const path = window.location.pathname;
     if (path && path !== '/' && path !== '/login') {
@@ -603,7 +593,7 @@ export const App: React.FC = () => {
       if (quickCreateType === 'lead') {
         const newLead = {
           id: `lead-${Date.now()}`,
-          companyId: tenant?.id || 't-ghl-01',
+          companyId: tenant?.id || '',
           name: quickName.trim(),
           phone: quickPhone.trim(),
           email: quickEmail.trim(),
@@ -627,7 +617,7 @@ export const App: React.FC = () => {
         const combinedDateTime = new Date(`${scheduledDate}T${scheduledTime}:00`).toISOString();
         const newFlw = {
           id: `flw-${Date.now()}`,
-          companyId: tenant?.id || 't-ghl-01',
+          companyId: tenant?.id || '',
           contactId: `contact-${Date.now()}`,
           contactName: quickName.trim(),
           contactPhone: quickPhone.trim(),
@@ -638,7 +628,7 @@ export const App: React.FC = () => {
           priority: 'High' as const,
           status: 'Pending' as const,
           notes: quickNotes,
-          assignedAgentId: user?.id || 'usr-exec',
+          assignedAgentId: user?.id || '',
           assignedAgentName: user?.name || 'Agent',
         };
         await apiSaveFollowup(newFlw);
@@ -647,12 +637,12 @@ export const App: React.FC = () => {
         // Task 1 — Schedule Consultation
         const newCons = {
           id: `cons-${Date.now()}`,
-          companyId: tenant?.id || 't-ghl-01',
+          companyId: tenant?.id || '',
           investorId: consInvestorId || `investor-${Date.now()}`,
           investorName: consInvestorName || quickName.trim(),
           investorPhone: consInvestorPhone || quickPhone.trim(),
           scheduledAt: consSlot.trim(),
-          consultantId: user?.id || 'usr-exec',
+          consultantId: user?.id || '',
           consultantName: consConsultantName.trim() || user?.name || 'Agent',
           status: consStatus,
           agenda: consAgenda.trim(),
@@ -681,17 +671,17 @@ export const App: React.FC = () => {
           resolvedCustomerName = newCustomerName.trim();
           const newCust = {
             id: resolvedCustomerId,
-            companyId: tenant?.id || 't-ghl-01',
+            companyId: tenant?.id || '',
             name: resolvedCustomerName,
             phone: quickPhone.trim(),
             email: '',
             status: 'Active' as const,
-            assignedAgentId: user?.id || 'usr-exec',
+            assignedAgentId: user?.id || '',
             assignedAgentName: user?.name || 'Agent',
-            location: 'Bengaluru',
+            location: quickLocation.trim(),
             lastContacted: new Date().toISOString().split('T')[0],
             openDealsCount: 1,
-            totalValue: 5000000,
+            totalValue: 0,
             createdAt: new Date().toISOString().split('T')[0],
             notes: '',
             customFields: {},
@@ -701,14 +691,14 @@ export const App: React.FC = () => {
 
         const newDeal = {
           id: `deal-${Date.now()}`,
-          companyId: tenant?.id || 't-ghl-01',
+          companyId: tenant?.id || '',
           title: quickName.trim(),
           customerId: resolvedCustomerId,
           customerName: resolvedCustomerName,
           stage: 'new',
-          value: 5000000,
-          expectedCloseDate: '30 Days',
-          assignedAgentId: user?.id || 'usr-exec',
+          value: 0, // no value captured in quick-create; set it on the deal later
+          expectedCloseDate: '', // omitted: not captured in quick-create
+          assignedAgentId: user?.id || '',
           assignedAgentName: user?.name || 'Agent',
           notes: quickNotes,
           createdAt: new Date().toISOString().split('T')[0],
@@ -725,9 +715,16 @@ export const App: React.FC = () => {
   };
 
 
+  const goDashboard = () => navigate(isSuperAdmin ? 'admin-dashboard' : 'dashboard');
+
   // If unauthenticated
   if (!isAuthenticated) {
     return <AuthLayout />;
+  }
+
+  // Enforce mandatory password change or MFA setup before mounting layouts/dashboards
+  if (requiredAccountAction) {
+    return <AccountSetupGate action={requiredAccountAction} />;
   }
 
   // Super Admin Console
@@ -736,6 +733,7 @@ export const App: React.FC = () => {
       <>
         <ImpersonationBanner />
         <AdminLayout currentRoute={currentRoute} onNavigate={navigate}>
+          <React.Suspense fallback={<div style={{ padding: 32, textAlign: 'center', opacity: 0.7 }}>Loading...</div>}>
           {currentRoute === 'admin-dashboard' || currentRoute === 'dashboard' ? (
             <PlatformDashboardPage onNavigate={navigate} />
           ) : currentRoute === 'admin-companies' ? (
@@ -747,8 +745,6 @@ export const App: React.FC = () => {
             <PlatformUsersPage />
           ) : currentRoute === 'admin-roles' ? (
             <PlatformRolesPage />
-          ) : currentRoute === 'admin-features' ? (
-            <PlatformFeaturesPage />
           ) : currentRoute === 'admin-call-config' ? (
             <PlatformCallConfigPage />
           ) : currentRoute === 'admin-documents' ? (
@@ -757,8 +753,6 @@ export const App: React.FC = () => {
             <PlatformAuditPage />
           ) : currentRoute === 'admin-tickets' ? (
             <PlatformTicketsPage />
-          ) : currentRoute === 'admin-converted-customers' || currentRoute === 'converted-customers' ? (
-            <ConvertedCustomersPage onNavigate={navigate} />
           ) : currentRoute === 'admin-leads' ? (
             <PlatformLeadsPage onNavigate={navigate} />
           ) : currentRoute === 'admin-system' ? (
@@ -766,8 +760,9 @@ export const App: React.FC = () => {
           ) : currentRoute === 'admin-security' ? (
             <PlatformSecurityPage />
           ) : (
-            <PlatformDashboardPage onNavigate={navigate} />
+            <RouteStatusView kind="not-found" onBack={goDashboard} />
           )}
+          </React.Suspense>
         </AdminLayout>
       </>
     );
@@ -782,13 +777,14 @@ export const App: React.FC = () => {
         onNavigate={navigate}
         onOpenQuickCreate={handleOpenQuickCreate}
       >
+        <React.Suspense fallback={<div style={{ padding: 32, textAlign: 'center', opacity: 0.7 }}>Loading...</div>}>
         {currentRoute === 'dashboard' ? (
           <ProtectedRoute permission={PERMISSIONS.DASHBOARD_VIEW}>
             <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
           </ProtectedRoute>
         ) : currentRoute === 'all-leads' ? (
           user?.role?.code !== 'irm' && !isGhlAdmin && !isSuperAdmin ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.LEADS_VIEW}>
               <AllLeadsPage onNavigate={navigate} />
@@ -803,7 +799,7 @@ export const App: React.FC = () => {
             {isLeadAdmin ? (
               <AssignedLeadsPage onNavigate={navigate} />
             ) : (
-              <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+              <RouteStatusView kind="forbidden" onBack={goDashboard} />
             )}
           </ProtectedRoute>
         ) : currentRoute === 'pending-leads' ? (
@@ -811,7 +807,7 @@ export const App: React.FC = () => {
             {isLeadAdmin ? (
               <PendingLeadsPage />
             ) : (
-              <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+              <RouteStatusView kind="forbidden" onBack={goDashboard} />
             )}
           </ProtectedRoute>
         ) : currentRoute === 'archived-leads' ? (
@@ -819,7 +815,7 @@ export const App: React.FC = () => {
             {isLeadAdmin ? (
               <ArchivedLeadsPage />
             ) : (
-              <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+              <RouteStatusView kind="forbidden" onBack={goDashboard} />
             )}
           </ProtectedRoute>
         ) : currentRoute === 'customers' ? (
@@ -828,7 +824,7 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         ) : currentRoute === 'converted-customers' ? (
           isJaminAdmin ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.CUSTOMERS_CONVERTED_VIEW}>
               <ConvertedCustomersPage onNavigate={navigate} />
@@ -852,7 +848,7 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         ) : currentRoute === 'call-center' ? (
           !canPlaceCalls(user) ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.CALLS_MAKE}>
               <CallCenterPage />
@@ -884,7 +880,7 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         ) : currentRoute === 'kyc' ? (
           user?.role?.code === 'sales_executive' ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.KYC_VERIFY}>
               <KYCPage />
@@ -892,7 +888,7 @@ export const App: React.FC = () => {
           )
         ) : currentRoute === 'investors' ? (
           user?.role?.code === 'sales_executive' ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.INVESTORS_VIEW}>
               <InvestorsPage />
@@ -904,7 +900,7 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         ) : currentRoute === 'opportunities' ? (
           user?.role?.code === 'sales_executive' ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.OPPORTUNITIES_VIEW}>
               <OpportunitiesPage />
@@ -912,7 +908,7 @@ export const App: React.FC = () => {
           )
         ) : currentRoute === 'not-interested' ? (
           user?.role?.code === 'irm' ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.LEADS_VIEW}>
               <NotInterestedPage />
@@ -920,7 +916,7 @@ export const App: React.FC = () => {
           )
         ) : currentRoute === 'junk' ? (
           user?.role?.code === 'irm' ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.LEADS_VIEW}>
               <JunkPage />
@@ -963,7 +959,7 @@ export const App: React.FC = () => {
             {isLeadAdmin ? (
               <WorkHandoverPage initialParams={navExtraState} onNavigate={navigate} />
             ) : (
-              <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+              <RouteStatusView kind="forbidden" onBack={goDashboard} />
             )}
           </ProtectedRoute>
         ) : currentRoute === 'company-documents' ? (
@@ -980,15 +976,16 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         ) : currentRoute === 'irm-other' || currentRoute === 'other' ? (
           user?.role?.code !== 'irm' && !isGhlAdmin && !isSuperAdmin ? (
-            <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+            <RouteStatusView kind="forbidden" onBack={goDashboard} />
           ) : (
             <ProtectedRoute permission={PERMISSIONS.DOCUMENTS_VIEW}>
               <IrmOtherPage onNavigate={navigate} />
             </ProtectedRoute>
           )
         ) : (
-          <DashboardPage onNavigate={navigate} onOpenQuickCreate={handleOpenQuickCreate} />
+          <RouteStatusView kind="not-found" onBack={goDashboard} />
         )}
+        </React.Suspense>
 
         {/* Global Quick Action Modal */}
         <Modal

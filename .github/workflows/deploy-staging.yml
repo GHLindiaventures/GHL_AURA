@@ -1,62 +1,53 @@
 name: Deploy to Staging (CD)
 
+# Deploys only a commit on staging whose CI run succeeded (or a manual run).
 on:
-  push:
-    branches:
-      - staging
+  workflow_run:
+    workflows: ["Continuous Integration (CI)"]
+    types: [completed]
+    branches: [staging]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   deploy-staging:
     name: 🚀 Deploy to DigitalOcean Staging
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     environment: staging
 
     steps:
       - name: 🔐 Connect via SSH & Deploy
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          DATABASE_BACKUP_URL: ${{ secrets.DATABASE_BACKUP_URL }}
+          HEALTHCHECK_URL: ${{ vars.HEALTHCHECK_URL }}
         with:
           host: ${{ secrets.DROPLET_HOST }}
           username: ${{ secrets.DROPLET_USER }}
           key: ${{ secrets.DROPLET_SSH_KEY }}
+          command_timeout: 30m
+          envs: DEPLOY_SHA,DATABASE_BACKUP_URL,HEALTHCHECK_URL
           script: |
             set -e
-            echo "🚀 Starting Staging Deployment on Droplet..."
-
             APP_DIR="/var/www/salesapp-staging"
-            if [ ! -d "$APP_DIR" ]; then
-              echo "Creating $APP_DIR directory..."
-              sudo mkdir -p "$APP_DIR"
-              sudo chown -R $USER:www-data "$APP_DIR"
-            fi
-            cd "$APP_DIR"
-
-            # 1. Pull latest code from staging
-            if [ -d ".git" ]; then
-              git fetch origin staging
-              git reset --hard origin/staging
-            else
+            if [ ! -d "$APP_DIR/.git" ]; then
               echo "Repository not yet cloned in $APP_DIR. Please clone the repo first."
               exit 1
             fi
-
-            # 2. Apply PostgreSQL Database Migrations (EF Core)
-            echo "📊 Applying Database Migrations..."
-            dotnet ef database update --project backend/backend.csproj
-
-            # 3. Publish & Restart .NET Backend Service
-            echo "⚙️ Publishing .NET Backend..."
-            dotnet publish backend/backend.csproj -c Release -o "$APP_DIR/backend_publish"
-            sudo systemctl restart salesapp-staging-backend.service || sudo systemctl restart salesapp-backend.service
-
-            # 4. Build Frontend (React 19 + Vite)
-            echo "🎨 Building React Frontend..."
-            cd frontend
-            npm install
-            npm run build
-            cd ..
-
-            # 5. Reload Nginx
-            echo "🌐 Reloading Nginx Web Server..."
-            sudo systemctl reload nginx
-
-            echo "✅ Staging deployment finished successfully!"
+            cd "$APP_DIR"
+            PREV_SHA="$(git rev-parse HEAD)"
+            git fetch origin staging
+            git reset --hard "$DEPLOY_SHA"
+            APP_DIR="$APP_DIR" PREV_SHA="$PREV_SHA" DEPLOY_SHA="$DEPLOY_SHA" \
+            SERVICE_NAMES="salesapp-staging-backend.service salesapp-backend.service" \
+            HEALTHCHECK_URL="$HEALTHCHECK_URL" DATABASE_BACKUP_URL="$DATABASE_BACKUP_URL" \
+            BACKUP_DIR="/var/backups/salesapp-staging" \
+              bash scripts/deploy/remote-deploy.sh

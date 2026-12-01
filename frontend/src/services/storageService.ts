@@ -29,7 +29,6 @@ import {
   IrmProfile,
 } from '../types';
 import { DEFAULT_TENANTS } from '../constants/defaultTenants';
-import { isMockMode } from '../config/environment';
 import { DEFAULT_CUSTOM_FIELD_DEFINITIONS } from '../constants/customFields';
 import { apiClient } from './apiClient';
 
@@ -39,10 +38,6 @@ class StorageService {
   constructor() {
     this.runLeadsDedupMigration();
     this.cleanupFakeRuntimeData();
-  }
-
-  isMockMode(): boolean {
-    return isMockMode();
   }
 
   private runLeadsDedupMigration(): void {
@@ -60,7 +55,6 @@ class StorageService {
   private cleanupFakeRuntimeData(): void {
     try {
       if (typeof window === 'undefined' || !window.localStorage) return;
-      if (isMockMode()) return;
 
       // 1. Purge fake follow-ups (only confirmed exact fixture IDs)
       const exactFakeFollowupIds = new Set([
@@ -265,80 +259,8 @@ class StorageService {
         const raw = localStorage.getItem('nexus_dev_users') || localStorage.getItem('nexus_users');
         if (raw) users = JSON.parse(raw);
       } catch {}
-    if (!users || users.length === 0) {
-      // Default fallback users corresponding to the database seeds
-      users = [
-        {
-          id: '1',
-          name: 'Yanosh',
-          email: 'yanosh@ghlindiaventures.com',
-          phone: '+91 98800 11000',
-          role: { id: '1', name: 'Super Admin', code: 'super_admin', permissions: [] },
-          status: 'Active',
-          lastLogin: 'Today',
-        },
-        {
-          id: '2',
-          name: 'Vishnu',
-          email: 'vishnu@ghlindiaventures.com',
-          phone: '+91 98450 11223',
-          companyId: '1',
-          companySlug: 'ghl',
-          companyName: 'GHL India Ventures',
-          role: { id: '2', name: 'Company Admin', code: 'company_admin', permissions: [] },
-          status: 'Active',
-          lastLogin: 'Today',
-        },
-        {
-          id: '3',
-          name: 'Naveen',
-          email: 'naveen@ghlindiaventures.com',
-          phone: '+91 98450 22334',
-          companyId: '1',
-          companySlug: 'ghl',
-          companyName: 'GHL India Ventures',
-          role: { id: '3', name: 'Sales Executive', code: 'sales_executive', permissions: [] },
-          status: 'Active',
-          lastLogin: 'Just now',
-        },
-        {
-          id: '4',
-          name: 'Mani',
-          email: 'mani@ghlindiaventures.com',
-          phone: '+91 98450 33445',
-          companyId: '2',
-          companySlug: 'jamin',
-          companyName: 'Jamin Bazaar',
-          role: { id: '2', name: 'Company Admin', code: 'company_admin', permissions: [] },
-          status: 'Active',
-          lastLogin: 'Today',
-        },
-        {
-          id: '5',
-          name: 'Dhinakaran',
-          email: 'dhinakaran@ghlindiaventures.com',
-          phone: '+91 98110 77889',
-          companyId: '1',
-          companySlug: 'ghl',
-          companyName: 'GHL India Ventures',
-          role: { id: '4', name: 'IRM', code: 'irm', permissions: [] },
-          status: 'Active',
-          lastLogin: 'Today',
-        },
-        {
-          id: '6',
-          name: 'Rajesh Sharma',
-          email: 'rajesh@jaminbazaar.com',
-          phone: '+91 98450 44556',
-          companyId: '2',
-          companySlug: 'jamin',
-          companyName: 'Jamin Bazaar',
-          role: { id: '3', name: 'Sales Executive', code: 'sales_executive', permissions: [] },
-          status: 'Active',
-          lastLogin: 'Today',
-        },
-      ];
-    }
+    // No hardcoded fallback people: an empty cache means no users until the API populates it.
+    if (!Array.isArray(users)) users = [];
     // Sanitize: strictly map any legacy sales_manager to sales_executive
     users = (users || []).map(u => {
       if ((u.role?.code as string) === 'sales_manager' || (u.role?.name && u.role.name.toLowerCase().includes('manager') && !u.role.name.toLowerCase().includes('irm') && !u.role.name.toLowerCase().includes('investor'))) {
@@ -1305,10 +1227,7 @@ class StorageService {
     const agents = users
       .filter(u => !u.isCovered && (u.role?.code === 'sales_executive' || u.role?.name?.toLowerCase().includes('sales')))
       .map(u => ({ id: u.id, name: u.name, email: u.email, role: u.role?.name || 'Sales Executive' }));
-    if (agents.length > 0) return agents;
-    return [
-      { id: '3', name: 'Naveen', role: 'Sales Executive', email: 'naveen@ghlindiaventures.com' },
-    ];
+    return agents;
   }
 
   getIrms(companyId?: string): IrmProfile[] {
@@ -1332,17 +1251,8 @@ class StorageService {
         status: 'Available' as const,
       }));
 
-    if (irms.length > 0) return irms;
-
-    // Safety fallback for GHL India Ventures
-    const isJamin = companyId === '2' || companyId === 't-jamin-02' || companyId === 'jamin';
-    if (isJamin) return [];
-
-    return [
-      { id: '50', name: 'karnan', email: 'dhina729@gmail.com', phone: '+91 98450', experience: '5 Years', experienceYears: 5, experienceLevel: 'Experienced' as const, performance: 95, status: 'Available' as const },
-      { id: '5', name: 'Dhinakaran', email: 'dhinakaran@ghlindiaventures.com', phone: '+91 98110 77889', experience: '5 Years', experienceYears: 5, experienceLevel: 'Experienced' as const, performance: 95, status: 'Available' as const },
-      { id: '43', name: 'Sample_IRM', email: 'vishnunagaraj808@gmail.com', phone: '+91 98450 74125', experience: '3 Years', experienceYears: 3, experienceLevel: 'Mid-Level' as const, performance: 90, status: 'Available' as const },
-    ];
+    // No hardcoded fallback people: return only real IRMs.
+    return irms;
   }
 
   getInitialCustomers(): Customer[] {

@@ -279,8 +279,10 @@ public class JaminLeadService : IJaminLeadService
 
         if (dto.AssignedAgentId.HasValue && dto.AssignedAgentId.Value > 0)
         {
-            var agent = await _context.Users.FirstOrDefaultAsync(u => u.Id == dto.AssignedAgentId.Value, ct);
-            if (agent != null)
+            var agent = await _context.Users.FirstOrDefaultAsync(u => u.Id == dto.AssignedAgentId.Value && u.CompanyId == JaminTenantId && u.Status == backend.Models.Enums.UserStatus.Active, ct);
+            if (agent == null)
+                return ApiResponse<JaminLeadDto>.FailureResult("The selected user does not exist, is inactive, or belongs to another company.");
+            else
             {
                 lead.AssignedAgentId = agent.Id;
                 lead.AssignedAgentName = agent.Name;

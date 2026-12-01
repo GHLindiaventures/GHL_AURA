@@ -19,7 +19,7 @@ export const AiAssistant: React.FC = () => {
       setMessages([
         {
           role: 'assistant',
-          content: 'Hi! I am Nexus AI. I can help you find leads, check your follow-ups, or answer questions about your NexusSales data.'
+          content: 'Hi! I am GHL AURA AI. I can help you find leads, check your follow-ups, or answer questions about your GHL AURA data.'
         }
       ]);
     }
@@ -95,7 +95,7 @@ export const AiAssistant: React.FC = () => {
       {isOpen && (
         <div className="ai-panel">
           <div className="ai-header">
-            <h3><Sparkles size={18} /> Nexus AI</h3>
+            <h3><Sparkles size={18} /> GHL AURA AI</h3>
             <button className="ai-close-btn" onClick={() => setIsOpen(false)}>
               <ChevronDown size={20} />
             </button>

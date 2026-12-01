@@ -10,15 +10,36 @@ public class EmailService : IEmailService
 {
     private readonly IOptionsMonitor<SmtpSettings> _optionsMonitor;
     private readonly ILogger<EmailService> _logger;
+    private readonly IHostEnvironment _env;
 
     private SmtpSettings Settings => _optionsMonitor.CurrentValue;
 
     public string? LastError { get; private set; }
 
-    public EmailService(IOptionsMonitor<SmtpSettings> optionsMonitor, ILogger<EmailService> logger)
+    public EmailService(IOptionsMonitor<SmtpSettings> optionsMonitor, ILogger<EmailService> logger, IHostEnvironment env)
     {
         _optionsMonitor = optionsMonitor;
         _logger = logger;
+        _env = env;
+    }
+
+    private bool IsDisallowedLocalhostLink(string link, string linkPurpose)
+    {
+        if (_env.IsDevelopment())
+            return false;
+
+        if (Uri.TryCreate(link, UriKind.Absolute, out var uri) &&
+            (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+             uri.Host == "127.0.0.1" ||
+             uri.Host == "::1"))
+        {
+            var message = $"Refusing to send {linkPurpose} email containing a localhost link ({uri.Host}) in environment '{_env.EnvironmentName}'. Configure SmtpSettings:ClientBaseUrl.";
+            _logger.LogError(message);
+            LastError = message;
+            return true;
+        }
+
+        return false;
     }
 
     public async Task<bool> SendKycVerificationLinkAsync(
@@ -28,6 +49,9 @@ public class EmailService : IEmailService
         string expiryWindow,
         CancellationToken ct = default)
     {
+        if (IsDisallowedLocalhostLink(kycLink, "KYC verification"))
+            return false;
+
         var subject = $"Your KYC Onboarding Link - GHL India Ventures";
 
         var body = $@"
@@ -47,7 +71,7 @@ public class EmailService : IEmailService
           <tr>
             <td style=""background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 32px 40px; text-align: left; border-bottom: 3px solid #0284c7;"">
               <div style=""display: inline-block; background-color: #0284c7; color: #ffffff; font-weight: 800; font-size: 14px; padding: 4px 10px; border-radius: 6px; letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 8px;"">
-                NexusSales Platform
+                GHL AURA Platform
               </div>
               <h1 style=""margin: 0; color: #ffffff; font-size: 22px; font-weight: 700; letter-spacing: -0.5px;"">
                 GHL India Ventures
@@ -154,7 +178,7 @@ public class EmailService : IEmailService
           <tr>
             <td style=""background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 28px 36px; text-align: left; border-bottom: 3px solid #0284c7;"">
               <div style=""display: inline-block; background-color: #0284c7; color: #ffffff; font-weight: 800; font-size: 12px; padding: 3px 8px; border-radius: 4px; letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 6px;"">
-                NexusSales Security
+                GHL AURA Security
               </div>
               <h1 style=""margin: 0; color: #ffffff; font-size: 20px; font-weight: 700;"">
                 GHL India Ventures
@@ -220,7 +244,10 @@ public class EmailService : IEmailService
         int expiryMinutes = 60,
         CancellationToken ct = default)
     {
-        var subject = "Reset Your Password - NexusSales Platform";
+        if (IsDisallowedLocalhostLink(resetLink, "password reset"))
+            return false;
+
+        var subject = "Reset Your Password - GHL AURA Platform";
         var displayName = string.IsNullOrWhiteSpace(recipientName) ? "there" : recipientName.Trim();
 
         var body = $@"
@@ -240,7 +267,7 @@ public class EmailService : IEmailService
           <tr>
             <td style=""background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 32px 40px; text-align: left; border-bottom: 3px solid #0284c7;"">
               <div style=""display: inline-block; background-color: #0284c7; color: #ffffff; font-weight: 800; font-size: 13px; padding: 4px 10px; border-radius: 6px; letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 8px;"">
-                NexusSales Security
+                GHL AURA Security
               </div>
               <h1 style=""margin: 0; color: #ffffff; font-size: 22px; font-weight: 700; letter-spacing: -0.5px;"">
                 Password Reset Request
@@ -258,7 +285,7 @@ public class EmailService : IEmailService
                 Hello {WebUtility.HtmlEncode(displayName)},
               </h2>
               <p style=""margin: 0 0 16px 0; color: #475569; font-size: 15px; line-height: 1.6;"">
-                We received a request to reset the password for your NexusSales Platform account associated with <strong>{WebUtility.HtmlEncode(recipientEmail)}</strong>.
+                We received a request to reset the password for your GHL AURA Platform account associated with <strong>{WebUtility.HtmlEncode(recipientEmail)}</strong>.
               </p>
               <p style=""margin: 0 0 28px 0; color: #475569; font-size: 15px; line-height: 1.6;"">
                 Click the button below to choose a new password. This link is single-use and will expire in <strong>{expiryMinutes} minutes</strong>.
@@ -295,7 +322,7 @@ public class EmailService : IEmailService
           <tr>
             <td style=""background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px 40px; text-align: center;"">
               <p style=""margin: 0 0 4px 0; color: #64748b; font-size: 12px;"">
-                NexusSales Multi-Tenant Platform &bull; Automated Security Service
+                GHL AURA Multi-Tenant Platform &bull; Automated Security Service
               </p>
               <p style=""margin: 0; color: #94a3b8; font-size: 11px;"">
                 This is an automated system email. Please do not reply directly to this message.
@@ -347,7 +374,7 @@ public class EmailService : IEmailService
         var effectiveHost = (!string.IsNullOrWhiteSpace(cfg.Host) ? cfg.Host : (Environment.GetEnvironmentVariable("SMTP_HOST") ?? Environment.GetEnvironmentVariable("SmtpSettings__Host")))?.Trim() ?? "smtp.gmail.com";
         var portVal = Environment.GetEnvironmentVariable("SMTP_PORT") ?? Environment.GetEnvironmentVariable("SmtpSettings__Port");
         var effectivePort = int.TryParse(portVal, out var p) && p > 0 ? p : (cfg.Port > 0 ? cfg.Port : 587);
-        var senderDisplayName = (!string.IsNullOrWhiteSpace(cfg.SenderName) ? cfg.SenderName : (Environment.GetEnvironmentVariable("SMTP_SENDER_NAME") ?? Environment.GetEnvironmentVariable("SmtpSettings__SenderName")))?.Trim() ?? "NexusSales IRM Compliance";
+        var senderDisplayName = (!string.IsNullOrWhiteSpace(cfg.SenderName) ? cfg.SenderName : (Environment.GetEnvironmentVariable("SMTP_SENDER_NAME") ?? Environment.GetEnvironmentVariable("SmtpSettings__SenderName")))?.Trim() ?? "GHL AURA IRM Compliance";
 
         // If Username is empty but SenderEmail is provided (or vice-versa), unify them
         if (string.IsNullOrWhiteSpace(effectiveUsername) && !string.IsNullOrWhiteSpace(effectiveSender))

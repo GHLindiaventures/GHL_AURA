@@ -57,11 +57,13 @@ public class IrmReassignmentController : ControllerBase
 {
     private readonly IWorkHandoverService _handoverService;
     private readonly ICurrentUserService _currentUser;
+    private readonly ILogger<IrmReassignmentController> _logger;
 
-    public IrmReassignmentController(IWorkHandoverService handoverService, ICurrentUserService currentUser)
+    public IrmReassignmentController(IWorkHandoverService handoverService, ICurrentUserService currentUser, ILogger<IrmReassignmentController> logger)
     {
         _handoverService = handoverService;
         _currentUser = currentUser;
+        _logger = logger;
     }
 
     [HttpGet("coverage/active")]
@@ -140,9 +142,14 @@ public class IrmReassignmentController : ControllerBase
 
             return Ok(ApiResponse<ReassignIrmWorkResultDto>.SuccessResponse(result, "Work reassigned successfully."));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             return BadRequest(ApiResponse<ReassignIrmWorkResultDto>.ErrorResponse(ex.Message));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to reassign IRM work from {FromIrmId} to {ToIrmId}", dto.FromIrmId, dto.ToIrmId);
+            return StatusCode(StatusCodes.Status500InternalServerError, ApiResponse<ReassignIrmWorkResultDto>.ErrorResponse("An error occurred while reassigning work."));
         }
     }
 
@@ -165,9 +172,14 @@ public class IrmReassignmentController : ControllerBase
             await _handoverService.EndHandoverAsync(companyId.Value, dto.CoverageId, actorId.Value, actorName, actorEmail, ct);
             return Ok(ApiResponse<bool>.SuccessResponse(true, "Coverage ended successfully."));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             return BadRequest(ApiResponse<bool>.ErrorResponse(ex.Message));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to end IRM coverage {CoverageId}", dto.CoverageId);
+            return StatusCode(StatusCodes.Status500InternalServerError, ApiResponse<bool>.ErrorResponse("An error occurred while ending coverage."));
         }
     }
 }

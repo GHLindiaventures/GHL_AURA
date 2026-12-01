@@ -26,7 +26,7 @@ namespace backend.Services.Ai
             var allowedRoles = new HashSet<string> { "company_admin", "sales_executive", "irm", "super_admin", "admin", "ghl_admin" };
             if (!allowedRoles.Contains(RoleCode))
             {
-                throw new UnauthorizedAccessException("Currently, Nexus AI is only available for authorized sales, IRM, and administrative roles.");
+                throw new UnauthorizedAccessException("Currently, GHL AURA AI is only available for authorized sales, IRM, and administrative roles.");
             }
         }
     }

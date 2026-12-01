@@ -4,7 +4,7 @@ namespace backend.DTOs.SuperAdmin;
 
 public class GlobalConfigDto
 {
-    public string PlatformName { get; set; } = "NexusSales Enterprise";
+    public string PlatformName { get; set; } = "GHL AURA Enterprise";
     public string SupportEmail { get; set; } = "support@ghlindiaventures.com";
     public string DefaultTimezone { get; set; } = "Asia/Kolkata (IST)";
     public int SessionTimeoutMinutes { get; set; } = 60;

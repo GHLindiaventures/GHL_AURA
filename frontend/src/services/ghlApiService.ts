@@ -20,7 +20,6 @@
 
 import { apiClient } from './apiClient';
 import { storageService } from './storageService';
-import { isMockMode } from '../config/environment';
 import type {
   Deal,
   DealActivity,
@@ -74,6 +73,8 @@ interface PagedResult<T> {
   totalCount: number;
   page: number;
   pageSize: number;
+  totalPages?: number;
+  hasNextPage?: boolean;
 }
 
 interface ApiResponse<T> {
@@ -83,14 +84,33 @@ interface ApiResponse<T> {
   errors?: string[];
 }
 
-/** Fetch all pages and return flat array (backend defaults to pageSize=100). Throws on API error so callers show error state instead of empty array. */
+const FETCH_ALL_PAGE_SIZE = 200; // backend clamps pageSize to 200
+const FETCH_ALL_MAX_PAGES = 50;
+
+/** Fetch all pages and return flat array. Throws on API error so callers show error state instead of empty array. */
 async function fetchAll<T>(path: string, params: Record<string, string> = {}): Promise<T[]> {
-  const qs = new URLSearchParams({ pageSize: '200', ...params }).toString();
-  const res: ApiResponse<PagedResult<T>> = await apiClient.get(`${path}?${qs}`);
-  if (!res.success || !res.data) {
-    throw new Error(res?.message || `Failed to fetch data from ${path}`);
+  const items: T[] = [];
+  let page = 1;
+  for (;;) {
+    const qs = new URLSearchParams({ ...params, pageSize: String(FETCH_ALL_PAGE_SIZE), page: String(page) }).toString();
+    const res: ApiResponse<PagedResult<T>> = await apiClient.get(`${path}?${qs}`);
+    if (!res.success || !res.data) {
+      throw new Error(res?.message || `Failed to fetch data from ${path}`);
+    }
+    const pageItems = res.data.items || [];
+    items.push(...pageItems);
+
+    const pageSize = res.data.pageSize || FETCH_ALL_PAGE_SIZE;
+    const totalPages = res.data.totalPages
+      ?? (typeof res.data.totalCount === 'number' ? Math.ceil(res.data.totalCount / pageSize) : page);
+    const hasMore = res.data.hasNextPage ?? page < totalPages;
+    if (!hasMore || pageItems.length === 0) break;
+    if (page >= FETCH_ALL_MAX_PAGES) {
+      console.warn(`[ghlApiService] fetchAll(${path}) stopped after ${FETCH_ALL_MAX_PAGES} pages (${items.length} of ${res.data.totalCount ?? '?'} items).`);
+      break;
+    }
+    page++;
   }
-  const items = res.data.items || [];
   const seen = new Set();
   const deduped = items.filter((item: any) => {
     const id = item.id;
@@ -519,13 +539,6 @@ function mapLead(l: Record<string, any>): Lead {
 }
 
 export async function getLeads(companyId?: string, status?: string): Promise<Lead[]> {
-  if (isMockMode()) {
-    const all = storageService.getLeads(companyId);
-    if (status && status !== 'all') {
-      return all.filter(l => l.status === status);
-    }
-    return all;
-  }
   const params: Record<string, string> = {};
   if (status) params.status = status;
   const raw = await fetchAll<any>('/sales-executive/leads', params);
@@ -533,10 +546,6 @@ export async function getLeads(companyId?: string, status?: string): Promise<Lea
 }
 
 export async function getNotInterestedLeads(companyId?: string): Promise<Lead[]> {
-  if (isMockMode()) {
-    const all = storageService.getLeads(companyId);
-    return all.filter(l => l.status === 'Not Interested');
-  }
   try {
     const raw = await fetchAll<any>('/sales-executive/leads/not-interested');
     if (raw && raw.length > 0) {
@@ -550,10 +559,6 @@ export async function getNotInterestedLeads(companyId?: string): Promise<Lead[]>
 }
 
 export async function getJunkLeads(companyId?: string): Promise<Lead[]> {
-  if (isMockMode()) {
-    const all = storageService.getLeads(companyId);
-    return all.filter(l => l.status === 'Junk' || l.status === 'Wrong Number');
-  }
   try {
     const raw = await fetchAll<any>('/sales-executive/leads/junk');
     if (raw && raw.length > 0) {
@@ -578,13 +583,6 @@ export async function getJunkLeads(companyId?: string): Promise<Lead[]> {
 }
 
 export async function getArchivedLeads(companyId?: string): Promise<Lead[]> {
-  if (isMockMode()) {
-    const all = storageService.getLeads(companyId);
-    return all.filter(l => {
-      const s = (l.status || '').trim().toLowerCase();
-      return s === 'junk' || s === 'wrong number' || s === 'not interested';
-    });
-  }
   try {
     const res: any = await apiClient.get('/ghl/archived-leads');
     if (res && res.success && Array.isArray(res.data)) {
@@ -638,7 +636,7 @@ export async function saveLead(lead: Lead): Promise<Lead> {
         assignedIrmId: nid(lead.assignedIrmId) || (customFields.assignedIrmId ? nid(customFields.assignedIrmId) : undefined),
         assignedIrmName: lead.assignedIrmName ?? customFields.assignedIrmName ?? undefined,
         assignedIrmAt: lead.assignedIrmAt ?? customFields.assignedIrmAt ?? undefined,
-        companyId: nid(lead.companyId) || 1,
+        companyId: nid(lead.companyId) || undefined, // server derives the tenant from the token
         investmentCapacity: customFields['Investment Capacity'] ?? customFields['investmentCapacity'],
         investmentAmount: (lead as any).investmentAmount ?? customFields['Investment Amount'] ?? customFields['investmentAmount'],
         assetClass: customFields['Asset Class'] ?? customFields['assetClass'],
@@ -728,9 +726,6 @@ function mapFollowup(f: Record<string, any>): Followup {
 }
 
 export async function getFollowups(companyId?: string): Promise<Followup[]> {
-  if (isMockMode()) {
-    return storageService.getFollowups(companyId);
-  }
   const raw = await fetchAll<any>('/sales-executive/followups');
   return raw.map(mapFollowup);
 }
@@ -947,9 +942,6 @@ function mapCallRecord(c: Record<string, any>): CallRecord {
 }
 
 export async function getCalls(companyId?: string): Promise<CallRecord[]> {
-  if (isMockMode()) {
-    return storageService.getCalls(companyId);
-  }
   const raw = await fetchAll<any>('/sales-executive/calls');
   return raw.map(mapCallRecord);
 }

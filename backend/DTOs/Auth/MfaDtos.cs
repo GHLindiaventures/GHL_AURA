@@ -56,6 +56,13 @@ public class MfaRecoveryLoginRequestDto
     public string GetToken() => !string.IsNullOrWhiteSpace(ChallengeToken) ? ChallengeToken : TempToken ?? string.Empty;
 }
 
+/// <summary>Only needed when MFA is already enabled (re-enrolment): password + current TOTP or recovery code.</summary>
+public class MfaSetupRequestDto
+{
+    public string? CurrentPassword { get; set; }
+    public string? Code { get; set; }
+}
+
 public class MfaDisableRequestDto
 {
     public string Password { get; set; } = string.Empty;

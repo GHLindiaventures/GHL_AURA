@@ -298,7 +298,7 @@ export const PlatformUsersPage: React.FC = () => {
     try {
       setResettingUser(u);
       const result = await superAdminService.resetUserPasswordApi(u.id);
-      setGeneratedTempPassword(result.tempPassword || 'Nexus#2026!');
+      setGeneratedTempPassword(result.tempPassword || 'GHLAura#2026!');
       setHasCopiedPassword(false);
       setIsResetModalOpen(true);
     } catch (err: any) {
@@ -344,8 +344,9 @@ export const PlatformUsersPage: React.FC = () => {
   // Handle Delete
   const handleDeleteUser = async (u: User) => {
     if (isActionInProgress) return;
-    if (u.email === 'yanosh@ghlindiaventures.com') {
-      alert('The root platform Super Admin cannot be deleted.');
+    // Protection is decided by the backend (User.IsProtected); the API also rejects the delete.
+    if (u.isProtected) {
+      alert('Protected system accounts cannot be deleted.');
       return;
     }
     if (confirm(`Are you sure you want to permanently delete user "${u.name}" (${u.email})?`)) {

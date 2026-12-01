@@ -43,6 +43,9 @@ public class TwilioSettings
     /// <summary>WhatsApp sender (E.164, with or without the whatsapp: prefix). Empty = Twilio's shared sandbox number.</summary>
     public string WhatsAppFrom { get; set; } = string.Empty;
 
+    /// <summary>Optional public HTTPS base URL (e.g. https://api.ghlaura.com) used to register Twilio StatusCallback webhooks.</summary>
+    public string PublicBaseUrl { get; set; } = string.Empty;
+
     /// <summary>Lifetime in seconds for each access token (default 3600 = 1 hour).</summary>
     public int TokenTtlSeconds { get; set; } = 3600;
 

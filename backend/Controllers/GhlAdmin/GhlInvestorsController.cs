@@ -94,7 +94,7 @@ public class GhlInvestorsController : ControllerBase
                 i.Email.ToLower().Contains(s));
         }
 
-        var companyId = _currentUser.CompanyId ?? 1;
+        var companyId = _currentUser.RequireCompanyId();
         var otherMatcher = await _otherService.GetOtherMatcherAsync(companyId, "investor_360", ct);
 
         var entities = await query

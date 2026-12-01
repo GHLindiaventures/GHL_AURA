@@ -80,7 +80,7 @@ export const PlatformTicketsPage: React.FC = () => {
   const [formPriority, setFormPriority] = useState<'low' | 'medium' | 'high' | 'critical'>('high');
   const [formTenantId, setFormTenantId] = useState<string>('all');
   const [formDescription, setFormDescription] = useState('');
-  const [formReporterEmail, setFormReporterEmail] = useState('noc@nexussales.internal');
+  const [formReporterEmail, setFormReporterEmail] = useState('noc@ghlaura.internal');
   const [formAssignedTo, setFormAssignedTo] = useState('Platform Operations');
 
   const requestIdRef = useRef(0);
@@ -337,7 +337,7 @@ export const PlatformTicketsPage: React.FC = () => {
         priority: formPriority,
         tenantId: tenantMatch ? Number(tenantMatch.id) : undefined,
         reportedByName: 'NOC Super Admin',
-        reportedByEmail: formReporterEmail.trim() || 'superadmin@nexusplatform.io',
+        reportedByEmail: formReporterEmail.trim() || 'superadmin@ghlaura.io',
         assignedToName: formAssignedTo.trim() || 'Platform Operations',
       });
 

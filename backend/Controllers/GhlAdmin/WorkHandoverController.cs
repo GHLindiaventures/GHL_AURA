@@ -15,11 +15,13 @@ public class WorkHandoverController : ControllerBase
 {
     private readonly IWorkHandoverService _handoverService;
     private readonly ICurrentUserService _currentUser;
+    private readonly ILogger<WorkHandoverController> _logger;
 
-    public WorkHandoverController(IWorkHandoverService handoverService, ICurrentUserService currentUser)
+    public WorkHandoverController(IWorkHandoverService handoverService, ICurrentUserService currentUser, ILogger<WorkHandoverController> logger)
     {
         _handoverService = handoverService;
         _currentUser = currentUser;
+        _logger = logger;
     }
 
     [HttpGet("candidates")]
@@ -54,9 +56,14 @@ public class WorkHandoverController : ControllerBase
             var suggestions = await _handoverService.GetCoverSuggestionsAsync(companyId.Value, fromUserId, from, to, ct);
             return Ok(ApiResponse<List<backend.DTOs.Admin.CoverSuggestionDto>>.SuccessResponse(suggestions));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             return BadRequest(ApiResponse<List<backend.DTOs.Admin.CoverSuggestionDto>>.ErrorResponse(ex.Message));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to get cover suggestions for user {FromUserId}", fromUserId);
+            return StatusCode(StatusCodes.Status500InternalServerError, ApiResponse<List<backend.DTOs.Admin.CoverSuggestionDto>>.ErrorResponse("An error occurred while loading cover suggestions."));
         }
     }
 
@@ -71,9 +78,14 @@ public class WorkHandoverController : ControllerBase
             var preview = await _handoverService.GetPreviewAsync(companyId.Value, request.FromUserId, request.ToUserId, ct);
             return Ok(ApiResponse<WorkHandoverPreviewDto>.SuccessResponse(preview));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             return BadRequest(ApiResponse<WorkHandoverPreviewDto>.ErrorResponse(ex.Message));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to preview handover from {FromUserId} to {ToUserId}", request.FromUserId, request.ToUserId);
+            return StatusCode(StatusCodes.Status500InternalServerError, ApiResponse<WorkHandoverPreviewDto>.ErrorResponse("An error occurred while previewing the handover."));
         }
     }
 
@@ -92,9 +104,14 @@ public class WorkHandoverController : ControllerBase
             var handover = await _handoverService.StartHandoverAsync(companyId.Value, actorId.Value, actorName, actorEmail, request, ct);
             return Ok(ApiResponse<WorkHandoverDto>.SuccessResponse(handover, "Work handover started successfully."));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             return BadRequest(ApiResponse<WorkHandoverDto>.ErrorResponse(ex.Message));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to execute work handover operation");
+            return StatusCode(StatusCodes.Status500InternalServerError, ApiResponse<WorkHandoverDto>.ErrorResponse("An error occurred while processing the work handover."));
         }
     }
 
@@ -146,9 +163,14 @@ public class WorkHandoverController : ControllerBase
             var handover = await _handoverService.EndHandoverAsync(companyId.Value, id, actorId.Value, actorName, actorEmail, ct);
             return Ok(ApiResponse<WorkHandoverDto>.SuccessResponse(handover, "Work handover ended and records returned successfully."));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             return BadRequest(ApiResponse<WorkHandoverDto>.ErrorResponse(ex.Message));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to execute work handover operation");
+            return StatusCode(StatusCodes.Status500InternalServerError, ApiResponse<WorkHandoverDto>.ErrorResponse("An error occurred while processing the work handover."));
         }
     }
 
@@ -167,9 +189,14 @@ public class WorkHandoverController : ControllerBase
             var handover = await _handoverService.ReturnSelectedItemsAsync(companyId.Value, id, request.ItemIds, actorId.Value, actorName, actorEmail, ct);
             return Ok(ApiResponse<WorkHandoverDto>.SuccessResponse(handover, "Selected items returned successfully."));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             return BadRequest(ApiResponse<WorkHandoverDto>.ErrorResponse(ex.Message));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to execute work handover operation");
+            return StatusCode(StatusCodes.Status500InternalServerError, ApiResponse<WorkHandoverDto>.ErrorResponse("An error occurred while processing the work handover."));
         }
     }
 }

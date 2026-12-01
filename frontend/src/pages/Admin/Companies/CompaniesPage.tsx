@@ -35,7 +35,7 @@ import { FEATURES } from '../../../constants/features';
 import { SYSTEM_ROLES } from '../../../constants/roles';
 import { Modal } from '../../../components/common/Modal';
 import { Drawer } from '../../../components/common/Drawer';
-import { getAuthHeaders, getAuthToken } from '../../../utils/authHeaders';
+import { getAuthToken } from '../../../utils/authHeaders';
 import './CompaniesPage.css';
 
 interface CompaniesPageProps {
@@ -340,20 +340,7 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
   const handleDownloadCompliancePack = async (t: Tenant) => {
     setIsExportingComplianceId(t.id);
     try {
-      const url = superAdminService.getComplianceExportUrl(t.id);
-      const res = await fetch(url, {
-        headers: getAuthHeaders()
-      });
-      if (!res.ok) throw new Error('Failed to generate compliance export archive.');
-      const blob = await res.blob();
-      const downloadUrl = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = downloadUrl;
-      a.download = `${t.slug}_compliance_pack.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(downloadUrl);
+      await superAdminService.downloadComplianceExport(t.id, `${t.slug}_compliance_pack.zip`);
     } catch (err: any) {
       alert(err.message || 'Error generating tenant compliance export archive.');
     } finally {
@@ -929,7 +916,7 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
                   <div className="form-group">
                     <label htmlFor="wizard-company-slug" className="form-label required">Tenant URL Slug (Unique Namespace)</label>
                     <div className="input-group-prefix">
-                      <span className="prefix-tag">nexus.io/</span>
+                      <span className="prefix-tag">ghlaura.io/</span>
                       <input
                         id="wizard-company-slug"
                         name="slug"

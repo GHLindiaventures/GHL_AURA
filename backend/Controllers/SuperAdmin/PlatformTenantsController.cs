@@ -406,6 +406,17 @@ public class PlatformTenantsController : ControllerBase
         var tenantName = tenant.Name;
         var tenantId = tenant.Id;
 
+        // Hard delete would cascade away business data. Only empty tenants can be deleted;
+        // anything with users or CRM records must be deactivated instead.
+        var hasData =
+            await _context.Users.AnyAsync(u => u.CompanyId == tenantId, ct) ||
+            await _context.Leads.AnyAsync(l => l.CompanyId == tenantId, ct) ||
+            await _context.Customers.AnyAsync(c => c.CompanyId == tenantId, ct) ||
+            await _context.JaminBookings.AnyAsync(b => b.CompanyId == tenantId, ct) ||
+            await _context.GhlDeals.AnyAsync(d => d.CompanyId == tenantId, ct);
+        if (hasData)
+            return Conflict(ApiResponse<bool>.FailureResult($"Tenant '{tenantName}' has users, leads, customers, bookings or deals and cannot be deleted. Deactivate it instead."));
+
         _context.Tenants.Remove(tenant);
 
         _context.AuditLogs.Add(new AuditLog
@@ -473,8 +484,21 @@ public class PlatformTenantsController : ControllerBase
                 $"No user accounts exist in organization '{tenant.Name}'. Please provision a Company Admin before logging in as this tenant."));
         }
 
-        var token = _jwtService.GenerateToken(targetUser);
         var actorEmail = _currentUser.Email ?? "Super Admin";
+
+        // Impersonation tokens are short-lived and backed by a revocable session row like every other token.
+        var (token, impersonationJti, _) = _jwtService.GenerateTokenWithDetails(targetUser, TimeSpan.FromMinutes(60));
+        _context.UserSessions.Add(new UserSession
+        {
+            UserId = targetUser.Id,
+            TokenId = impersonationJti,
+            IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            UserAgent = Request.Headers.UserAgent.ToString(),
+            Device = $"Impersonation by {actorEmail}",
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow,
+            LastActivityAt = DateTime.UtcNow
+        });
 
         // Immutable Audit Log entry
         _context.AuditLogs.Add(new AuditLog

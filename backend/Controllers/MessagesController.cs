@@ -6,7 +6,9 @@ using backend.Models.Entities;
 using backend.Services.Implementations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Twilio.Security;
 
 namespace backend.Controllers;
 
@@ -141,11 +143,103 @@ public class MessagesController : ControllerBase
         var userId = _user.UserId ?? 0;
         if (companyId <= 0) return Unauthorized();
         var q = _db.MessageLogs.AsNoTracking().Where(m => m.CompanyId == companyId);
+
+        // A sales executive sees the full history of their own leads / customers; for anyone else's record only
+        // the messages they sent themselves.
+        if (IsSalesExecutive && (leadId.HasValue || customerId.HasValue))
+        {
+            var ownsContact = leadId.HasValue
+                ? await _db.Leads.AsNoTracking().AnyAsync(l => l.Id == leadId.Value && l.CompanyId == companyId && l.AssignedAgentId == userId, ct)
+                : await _db.Customers.AsNoTracking().AnyAsync(c => c.Id == customerId!.Value && c.CompanyId == companyId && c.AssignedAgentId == userId, ct);
+            if (!ownsContact) q = q.Where(m => m.SentById == userId);
+        }
+
         if (leadId.HasValue) q = q.Where(m => m.LeadId == leadId.Value);
         else if (customerId.HasValue) q = q.Where(m => m.CustomerId == customerId.Value);
         else if (!IsAdmin) q = q.Where(m => m.SentById == userId);   // without a contact, an agent sees only their own sends
         var rows = await q.OrderByDescending(m => m.CreatedAt).Take(Math.Clamp(take, 1, 200)).ToListAsync(ct);
         return Ok(ApiResponse<List<MessageLogDto>>.SuccessResult(rows.Select(ToDto).ToList()));
+    }
+
+    /// <summary>Refreshes delivery status directly from Twilio for a single message log.</summary>
+    [HttpGet("{id:int}/refresh-status")]
+    public async Task<ActionResult<ApiResponse<MessageLogDto>>> RefreshStatus(int id, CancellationToken ct = default)
+    {
+        var companyId = _user.CompanyId ?? 0;
+        var userId = _user.UserId ?? 0;
+        if (companyId <= 0) return Unauthorized();
+
+        var log = await _db.MessageLogs.FirstOrDefaultAsync(m => m.Id == id && m.CompanyId == companyId, ct);
+        if (log == null) return NotFound(ApiResponse<MessageLogDto>.FailureResult("Message not found."));
+        if (IsSalesExecutive && log.SentById != userId)
+            return StatusCode(403, ApiResponse<MessageLogDto>.FailureResult("Access denied."));
+
+        if (!string.IsNullOrWhiteSpace(log.TwilioSid))
+        {
+            var latest = await _twilio.FetchMessageStatusAsync(log.TwilioSid, ct);
+            if (latest.Success)
+            {
+                log.Status = latest.Status;
+                log.ErrorCode = latest.ErrorCode;
+                if (!string.IsNullOrWhiteSpace(latest.ErrorMessage))
+                    log.ErrorMessage = latest.ErrorMessage;
+                await _db.SaveChangesAsync(ct);
+            }
+        }
+
+        return Ok(ApiResponse<MessageLogDto>.SuccessResult(ToDto(log)));
+    }
+
+    /// <summary>Twilio StatusCallback webhook for SMS/WhatsApp delivery status updates.</summary>
+    [HttpPost("status-callback")]
+    [AllowAnonymous]
+    [EnableRateLimiting("public")]
+    public async Task<IActionResult> StatusCallback(CancellationToken ct = default)
+    {
+        var settings = _twilioOptions.Value;
+        var env = HttpContext.RequestServices.GetService<IWebHostEnvironment>();
+        if (string.IsNullOrWhiteSpace(settings.AuthToken))
+        {
+            if (env?.IsDevelopment() != true) return Unauthorized();
+        }
+        else
+        {
+            var sig = Request.Headers["X-Twilio-Signature"].FirstOrDefault() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(sig))
+            {
+                if (env?.IsDevelopment() != true) return Unauthorized();
+            }
+            else
+            {
+                var proto = Request.Headers["X-Forwarded-Proto"].FirstOrDefault() ?? Request.Scheme;
+                var host = Request.Headers["X-Forwarded-Host"].FirstOrDefault() ?? Request.Host.Value;
+                var url = $"{proto}://{host}{Request.Path}{Request.QueryString}";
+                var parameters = Request.HasFormContentType
+                    ? Request.Form.ToDictionary(k => k.Key, v => v.Value.ToString())
+                    : new Dictionary<string, string>();
+                if (!new RequestValidator(settings.AuthToken).Validate(url, parameters, sig))
+                    return Unauthorized();
+            }
+        }
+
+        var sid = Request.HasFormContentType ? Request.Form["MessageSid"].FirstOrDefault() : null;
+        var status = Request.HasFormContentType ? Request.Form["MessageStatus"].FirstOrDefault() : null;
+        var errCode = Request.HasFormContentType ? Request.Form["ErrorCode"].FirstOrDefault() : null;
+        var errMsg = Request.HasFormContentType ? Request.Form["ErrorMessage"].FirstOrDefault() : null;
+
+        if (!string.IsNullOrWhiteSpace(sid) && !string.IsNullOrWhiteSpace(status))
+        {
+            var log = await _db.MessageLogs.FirstOrDefaultAsync(m => m.TwilioSid == sid, ct);
+            if (log != null)
+            {
+                log.Status = status.Trim().ToLowerInvariant();
+                if (!string.IsNullOrWhiteSpace(errCode)) log.ErrorCode = errCode.Trim();
+                if (!string.IsNullOrWhiteSpace(errMsg)) log.ErrorMessage = errMsg.Trim();
+                await _db.SaveChangesAsync(ct);
+            }
+        }
+
+        return Ok();
     }
 
     private static MessageLogDto ToDto(MessageLog m) => new()

@@ -19,6 +19,7 @@ public class OtpService : IOtpService
     private readonly IMemoryCache _cache;
     private readonly IKycRepository _kycRepo;
     private readonly IEmailService _emailService;
+    private readonly ITwilioMessagingService _twilioMessaging;
     private readonly IConfiguration _config;
     private readonly ILogger<OtpService> _logger;
 
@@ -27,6 +28,7 @@ public class OtpService : IOtpService
         IMemoryCache cache,
         IKycRepository kycRepo,
         IEmailService emailService,
+        ITwilioMessagingService twilioMessaging,
         IConfiguration config,
         ILogger<OtpService> logger)
     {
@@ -34,6 +36,7 @@ public class OtpService : IOtpService
         _cache = cache;
         _kycRepo = kycRepo;
         _emailService = emailService;
+        _twilioMessaging = twilioMessaging;
         _config = config;
         _logger = logger;
     }
@@ -148,16 +151,30 @@ public class OtpService : IOtpService
         var perRecordSalt = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
         var otpHash = ComputeOtpHash(otpCode, perRecordSalt);
 
-        // 6. Dispatch email via provider
-        _logger.LogInformation("[KYC OTP] Dispatching verification code to registered email for KYC ID: {KycId}", kyc.Id);
+        // 6. Dispatch OTP via Email and (when configured + phone on file) Twilio SMS
+        _logger.LogInformation("[KYC OTP] Dispatching verification code for KYC ID: {KycId}", kyc.Id);
         var emailDelivered = await _emailService.SendKycOtpEmailAsync(registeredEmail, targetName, otpCode, 5, ct);
         var masked = MaskEmail(registeredEmail);
 
-        if (!emailDelivered)
+        var smsDelivered = false;
+        var normalizedPhone = _twilioMessaging.NormalizeNumber(kyc.Phone);
+        if (_twilioMessaging.SmsConfigured && normalizedPhone != null)
         {
-            _logger.LogError("[KYC OTP] Email delivery failed for registered email. Error: {Error}", _emailService.LastError);
+            var smsRes = await _twilioMessaging.SendAsync(
+                "sms",
+                normalizedPhone,
+                $"Your GHL AURA KYC verification code is {otpCode}. It expires in 5 minutes.",
+                ct);
+            smsDelivered = smsRes.Success;
+            if (!smsDelivered)
+                _logger.LogWarning("[KYC OTP] Twilio SMS delivery failed for KYC ID {KycId}: {Error}", kyc.Id, smsRes.ErrorMessage);
+        }
+
+        if (!emailDelivered && !smsDelivered)
+        {
+            _logger.LogError("[KYC OTP] Email and SMS delivery failed for KYC ID {KycId}. Email error: {Error}", kyc.Id, _emailService.LastError);
             return ApiResponse<SendKycOtpResponseDto>.ErrorResponse(
-                $"Failed to deliver verification code to {masked}. {_emailService.LastError ?? "Please check your email address or try again in a few moments."}");
+                $"Failed to deliver verification code to {masked}. {_emailService.LastError ?? "Please check your contact details or try again in a few moments."}");
         }
 
         // 7. Record verified state in database with per-record salt and secure hash

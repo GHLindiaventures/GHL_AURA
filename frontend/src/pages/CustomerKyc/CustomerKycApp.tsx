@@ -35,7 +35,7 @@ import {
   ACCOUNT_TYPE_OPTIONS,
   NOMINEE_RELATIONSHIP_OPTIONS,
 } from '../../utils/kycValidators';
-import { isMockMode, isDevMode } from '../../config/environment';
+import { isDevMode } from '../../config/environment';
 import { apiUrl } from '../../utils/apiUrl';
 import { openDocumentPreview } from '../../utils/documentPreview';
 

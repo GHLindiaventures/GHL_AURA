@@ -18,7 +18,7 @@ public class TotpService : ITotpService
         return ToBase32String(bytes);
     }
 
-    public string GenerateQrCodeUri(string email, string secret, string issuer = "NexusSales Platform")
+    public string GenerateQrCodeUri(string email, string secret, string issuer = "GHL AURA")
     {
         var encodedIssuer = Uri.EscapeDataString(issuer);
         var encodedEmail = Uri.EscapeDataString(email);

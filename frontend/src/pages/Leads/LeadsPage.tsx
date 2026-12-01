@@ -26,7 +26,6 @@ import {
   AssignableAgent,
   loadAgentDirectory,
   isLeadAssigned,
-  persistLeadAssignment,
 } from '../../services/agentDirectory';
 import {
   getLeads,
@@ -179,8 +178,6 @@ const CAPACITY_OPTIONS = [
 
 const JAMIN_BUDGET_OPTIONS = ['₹25L - ₹45L', '₹45L - ₹65L', '₹65L - ₹90L', '₹80L - ₹1.1 Cr', '₹90L+'];
 
-const MOCK_AGENTS = storageService.getMockAgents();
-export { MOCK_AGENTS };
 
 interface LeadsPageProps {
   onNavigate?: (route: string) => void;
@@ -240,6 +237,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
   const [followupPriority, setFollowupPriority] = useState<string>('Medium');
   const [followupNotes, setFollowupNotes] = useState<string>('');
   const [isSavingFollowupActivity, setIsSavingFollowupActivity] = useState<boolean>(false);
+  const [isSavingLead, setIsSavingLead] = useState<boolean>(false);
 
   interface DuplicateCustomerModalData {
     contactId: string;
@@ -562,29 +560,6 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
   };
 
   const loadData = async () => {
-    if (apiClient.isMockMode()) {
-      const updated = storageService.getLeads(tenant?.id);
-      setLeads(updated);
-      const uid = user?.id ? String(user.id) : (user?.email ? user.email.toLowerCase().trim() : '');
-      const tenantId = tenant?.id || tenant?.slug || 'ghl';
-      markRouteSeen(tenantId, uid, 'leads', updated, (l: any) => String(l.id || l.phone || l.name));
-      const allFus = storageService.getFollowups ? storageService.getFollowups(tenant?.id) : [];
-      const pendingFus = (allFus || []).filter((f: any) => f.status === 'Pending');
-      setAllFollowups(pendingFus);
-      setCustomers(storageService.getCustomers ? storageService.getCustomers(tenant?.id) : []);
-      setSelectedLead(prev => {
-        if (!prev) return null;
-        const found = updated.find(l => l.id === prev.id);
-        if (!found || MOVED_LEAD_STATUSES.includes(found.status) || isLeadInFollowupOrMoved(found) || found.status === 'Junk') {
-          setIsDetailDrawerOpen(false);
-          setIsEditDrawerOpen(false);
-          return null;
-        }
-        return found;
-      });
-      return;
-    }
-
     try {
       setLoadError(null);
       const leadsPromise = (async (): Promise<Lead[]> => {
@@ -613,7 +588,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
         leadsPromise,
       ]);
       // Live mode: the server is the source of truth. Browser-cached follow-ups can be stale and wrongly hide leads.
-      const localFus = apiClient.isMockMode() ? (storageService.getFollowups(tenant?.id) || []) : [];
+      const localFus: any[] = [];
       const combinedFusMap = new Map<string, any>();
       (updatedFollowups || []).forEach((f: any) => {
         if (f && f.id) combinedFusMap.set(String(f.id), f);
@@ -663,13 +638,13 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
 
     // Polling every 15 seconds while visible
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible' && !apiClient.isMockMode()) {
+      if (document.visibilityState === 'visible') {
         loadData();
       }
     }, 15000);
 
     const handleFocus = () => {
-      if (!apiClient.isMockMode()) loadData();
+      loadData();
     };
     window.addEventListener('focus', handleFocus);
 
@@ -685,9 +660,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
     (tenant?.slug === 'ghl' || tenant?.id === 't-ghl-01' || tenant?.id === '1' || tenant?.slug === '1' || tenant?.name?.toLowerCase().includes('ghl') || user?.companySlug === 'ghl') &&
     user?.role?.code === 'sales_executive';
   const ghlPendingFollowups = isGhlSalesExec
-    ? (!apiClient.isMockMode()
-      ? (allFollowups || []).filter((f: any) => f.status === 'Pending')
-      : (storageService.getFollowups(tenant?.id) || []).filter(f => f.status === 'Pending'))
+    ? (allFollowups || []).filter((f: any) => f.status === 'Pending')
     : [];
 
   const matchCapacity = (lead: Lead, filterRange: string): boolean => {
@@ -817,17 +790,6 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
     setTimeout(() => setToast(null), 3500);
   };
 
-  // Saves assignments to the backend (real agents) and mirrors them locally.
-  const assignLeads = async (pairs: Array<{ lead: Lead; agent: AssignableAgent }>): Promise<number> => {
-    const results = await Promise.allSettled(pairs.map(p => persistLeadAssignment(p.lead, p.agent)));
-    const failed = results.filter(r => r.status === 'rejected') as PromiseRejectedResult[];
-    if (failed.length > 0) {
-      console.error('[Lead assignment] failed', failed.map(f => f.reason));
-      showToast(`⚠️ ${failed.length} lead(s) could not be assigned: ${failed[0].reason?.message || 'Unknown error'}`);
-    }
-    return results.length - failed.length;
-  };
-
   const handleOpenAssignIrm = (lead: Lead) => {
     setLeadToAssignIrm(lead);
     setSelectedIrmForLead(lead.assignedIrmId || companyIrms[0]?.id || '');
@@ -889,26 +851,21 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
     const leadIds = Array.from(selectedLeadIds).map(id => id.replace('db-', ''));
     let realAssigned = 0;
 
-    if (apiClient.isMockMode()) {
-      const pairs = leadIds.map(id => leads.find(l => l.id === id)).filter((l): l is Lead => !!l).map(lead => ({ lead, agent }));
-      await assignLeads(pairs);
-    } else {
-      try {
-        const res = await apiClient.post<any>('/ghl/leads/assign', {
-          leadIds: leadIds.map(id => parseInt(id, 10)),
-          agentId: agent.dbId
-        });
-        realAssigned = res?.data?.assigned ?? 0;
-        const skipped = res?.data?.skipped || [];
-        if (skipped.length > 0) showToast(`⚠️ ${skipped.length} lead(s) skipped: ${skipped[0].reason}`);
-      } catch (err: any) {
-        console.error('Manual assign failed', err);
-        showToast(`❌ Manual assign failed: ${err.message || 'Unknown error'}`);
-        return;
-      }
+    try {
+      const res = await apiClient.post<any>('/ghl/leads/assign', {
+        leadIds: leadIds.map(id => parseInt(id, 10)),
+        agentId: agent.dbId
+      });
+      realAssigned = res?.data?.assigned ?? 0;
+      const skipped = res?.data?.skipped || [];
+      if (skipped.length > 0) showToast(`⚠️ ${skipped.length} lead(s) skipped: ${skipped[0].reason}`);
+    } catch (err: any) {
+      console.error('Manual assign failed', err);
+      showToast(`❌ Manual assign failed: ${err.message || 'Unknown error'}`);
+      return;
     }
 
-    const okCount = apiClient.isMockMode() ? leadIds.length : realAssigned;
+    const okCount = realAssigned;
     setSelectedLeadIds(new Set());
     setIsAssignModalOpen(false);
     setAssignStep('pick-agent');
@@ -976,29 +933,19 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
     let okCount = 0;
 
     try {
-      if (apiClient.isMockMode()) {
-        const pairs: Array<{ lead: Lead; agent: AssignableAgent }> = [];
-        Object.entries(aiDistribution).forEach(([agentId, agentLeads]) => {
-          const agent = agents.find(a => a.id === agentId);
-          if (!agent) return;
-          agentLeads.forEach(lead => pairs.push({ lead, agent }));
+      // Send exactly the distribution the admin previewed/edited: one assign call per agent.
+      let skippedCount = 0;
+      for (const [agentId, agentLeads] of Object.entries(aiDistribution)) {
+        const agent = agents.find(a => a.id === agentId);
+        if (!agent?.dbId || agentLeads.length === 0) continue;
+        const res = await apiClient.post<any>('/ghl/leads/assign', {
+          leadIds: agentLeads.map(l => parseInt(l.id.replace('db-', ''), 10)),
+          agentId: agent.dbId
         });
-        okCount = await assignLeads(pairs);
-      } else {
-        // Send exactly the distribution the admin previewed/edited: one assign call per agent.
-        let skippedCount = 0;
-        for (const [agentId, agentLeads] of Object.entries(aiDistribution)) {
-          const agent = agents.find(a => a.id === agentId);
-          if (!agent?.dbId || agentLeads.length === 0) continue;
-          const res = await apiClient.post<any>('/ghl/leads/assign', {
-            leadIds: agentLeads.map(l => parseInt(l.id.replace('db-', ''), 10)),
-            agentId: agent.dbId
-          });
-          okCount += res?.data?.assigned ?? 0;
-          skippedCount += (res?.data?.skipped || []).length;
-        }
-        if (skippedCount > 0) showToast(`⚠️ ${skippedCount} lead(s) were skipped (already assigned).`);
+        okCount += res?.data?.assigned ?? 0;
+        skippedCount += (res?.data?.skipped || []).length;
       }
+      if (skippedCount > 0) showToast(`⚠️ ${skippedCount} lead(s) were skipped (already assigned).`);
 
       setIsAiModalOpen(false);
       await loadData();
@@ -1148,6 +1095,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
 
   const handleSaveLead = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingLead) return;
     setFormErrorMessage(null);
     if (!formData.name || !formData.phone) {
       const msg = 'Please provide both contact name and phone number.';
@@ -1163,6 +1111,9 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
       showToast(msg);
       return;
     }
+
+    setIsSavingLead(true);
+    try {
 
     // Pull real agent ID and name at save-time to prevent stale/fallback placeholder IDs from leaking
     const resolvedAgentId = (isLeadScopedUser && user?.id)
@@ -1367,7 +1318,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
         id: `aud-${Date.now()}`,
         timestamp: 'Just now',
         actorName: user?.name || resolvedAgentName || 'Admin',
-        actorEmail: user?.email || 'agent@nexus.io',
+        actorEmail: user?.email || 'agent@ghlaura.io',
         action: isUpdated ? 'LEAD_UPDATED' : 'LEAD_CREATED',
         entityType: 'Lead',
         entityId: leadToSave.id,
@@ -1448,6 +1399,9 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
         showToast(`⚠️ ${displayErr}`);
       }
     }
+    } finally {
+      setIsSavingLead(false);
+    }
   };
 
   const handleDeleteLead = async (lead: Lead) => {
@@ -1457,10 +1411,12 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
           const dbId = lead.id.toString().replace('db-', '');
           await apiClient.delete(`/sales-executive/leads/${dbId}`);
         } else {
-          await apiSaveLead({ ...lead, status: 'Junk' }).catch(() => { });
+          await apiSaveLead({ ...lead, status: 'Junk' });
         }
       } catch (err: any) {
         console.error('Failed to delete lead from DB', err);
+        showToast(err?.message || `Failed to delete lead ${lead.name}.`);
+        return;
       }
       storageService.deleteLead(lead.id);
       setLeads(prev => prev.filter(l => l.id !== lead.id));
@@ -1655,7 +1611,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
       id: `aud-${Date.now()}`,
       timestamp: 'Just now',
       actorName: user?.name || 'Agent',
-      actorEmail: user?.email || 'agent@nexus.io',
+      actorEmail: user?.email || 'agent@ghlaura.io',
       action: 'LEADS_BULK_IMPORTED',
       entityType: 'Lead',
       entityId: `batch-${Date.now()}`,
@@ -2276,7 +2232,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                 </div>
               </div>
 
-              {tenant?.slug === 'jamin' && !apiClient.isMockMode() && (
+              {tenant?.slug === 'jamin' && (
                 <LeadSelectedPlots leadId={selectedLead.id} />
               )}
 
@@ -2519,12 +2475,13 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
             <button
               type="button"
               className="btn btn-secondary"
+              disabled={isSavingLead}
               onClick={() => setIsEditDrawerOpen(false)}
             >
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary">
-              Save Lead Record
+            <button type="submit" className="btn btn-primary" disabled={isSavingLead}>
+              {isSavingLead ? 'Saving...' : 'Save Lead Record'}
             </button>
           </div>
         </form>

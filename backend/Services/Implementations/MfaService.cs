@@ -25,14 +25,17 @@ public class MfaService : IMfaService
     private readonly IMfaEncryptionService _encryptionService;
     private readonly IJwtService _jwtService;
     private readonly ILogger<MfaService> _logger;
+    private readonly ISecurityPolicyProvider _securityPolicy;
 
     public MfaService(
         ApplicationDbContext context,
         ITotpService totpService,
         IMfaEncryptionService encryptionService,
         IJwtService jwtService,
-        ILogger<MfaService> logger)
+        ILogger<MfaService> logger,
+        ISecurityPolicyProvider securityPolicy)
     {
+        _securityPolicy = securityPolicy;
         _context = context;
         _totpService = totpService;
         _encryptionService = encryptionService;
@@ -99,6 +102,8 @@ public class MfaService : IMfaService
         string email,
         string? ipAddress,
         string? userAgent,
+        string? currentPassword = null,
+        string? currentCode = null,
         CancellationToken ct = default)
     {
         var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
@@ -107,9 +112,25 @@ public class MfaService : IMfaService
             return ApiResponse<MfaSetupDto>.FailureResult("User account not found.");
         }
 
+        // Re-enrolment replaces the active second factor, so it requires the password AND the current factor.
+        // Otherwise a stolen access token could silently move MFA to the attacker's authenticator.
+        var existingSetting = await _context.UserMfaSettings.AsNoTracking().FirstOrDefaultAsync(s => s.UserId == userId, ct);
+        if ((existingSetting?.IsEnabled ?? false) || user.IsTwoFactorEnabled)
+        {
+            if (string.IsNullOrWhiteSpace(currentPassword) || !PasswordHasher.VerifyPassword(currentPassword, user.PasswordHash)
+                || !await VerifyCurrentSecondFactorAsync(user, existingSetting, currentCode, ct))
+            {
+                await LogSecurityEventAsync(userId, user.Email, "MFA_REENROLL_FAILED", "warning",
+                    "MFA re-enrolment refused: password or current code missing/invalid.", ipAddress, userAgent);
+                await _context.SaveChangesAsync(ct);
+                return ApiResponse<MfaSetupDto>.FailureResult(
+                    "Two-factor authentication is already enabled. Enter your password and a current authenticator or recovery code to replace it.");
+            }
+        }
+
         // 1. Generate standard RFC 6238 Base32 secret
         var plainSecret = _totpService.GenerateSecret();
-        var qrCodeUri = _totpService.GenerateQrCodeUri(user.Email, plainSecret, "NexusSales Platform");
+        var qrCodeUri = _totpService.GenerateQrCodeUri(user.Email, plainSecret, "GHL AURA");
 
         // 2. Encrypt secret at rest before persisting
         var encryptedSecret = _encryptionService.EncryptSecret(plainSecret);
@@ -612,47 +633,15 @@ public class MfaService : IMfaService
 
         var setting = await _context.UserMfaSettings.FirstOrDefaultAsync(s => s.UserId == userId, ct);
 
-        // 2. Verify second factor (TOTP code or recovery code) if code provided
-        if (!string.IsNullOrWhiteSpace(code))
+        // 2. Second factor is mandatory while MFA is enabled: a stolen session plus the password alone must not
+        //    be enough to remove the owner's second factor.
+        var mfaCurrentlyEnabled = (setting?.IsEnabled ?? false) || user.IsTwoFactorEnabled;
+        if (mfaCurrentlyEnabled && !await VerifyCurrentSecondFactorAsync(user, setting, code, ct))
         {
-            var isCodeValid = false;
-            var cleanCode = code.Trim().Replace(" ", "").Replace("-", "");
-
-            if (setting != null && !string.IsNullOrWhiteSpace(setting.SecretEncrypted))
-            {
-                try
-                {
-                    var secret = _encryptionService.DecryptSecret(setting.SecretEncrypted);
-                    isCodeValid = _totpService.ValidateTotp(secret, cleanCode);
-                }
-                catch { }
-            }
-            else if (!string.IsNullOrWhiteSpace(user.TwoFactorSecret))
-            {
-                isCodeValid = _totpService.ValidateTotp(user.TwoFactorSecret, cleanCode);
-            }
-
-            if (!isCodeValid)
-            {
-                // Check recovery code
-                var codeHash = _totpService.HashRecoveryCode(code);
-                var validRecovery = await _context.MfaRecoveryCodes
-                    .FirstOrDefaultAsync(c => c.UserId == userId && c.CodeHash == codeHash && c.UsedAt == null, ct);
-
-                if (validRecovery != null)
-                {
-                    validRecovery.UsedAt = DateTime.UtcNow;
-                    isCodeValid = true;
-                }
-            }
-
-            if (!isCodeValid)
-            {
-                await LogSecurityEventAsync(userId, user.Email, "MFA_DISABLE_FAILED", "warning",
-                    "Failed MFA disable attempt: invalid verification code.", ipAddress, userAgent);
-                await _context.SaveChangesAsync(ct);
-                return ApiResponse<bool>.FailureResult("Invalid authentication or recovery code.");
-            }
+            await LogSecurityEventAsync(userId, user.Email, "MFA_DISABLE_FAILED", "warning",
+                "Failed MFA disable attempt: missing or invalid verification code.", ipAddress, userAgent);
+            await _context.SaveChangesAsync(ct);
+            return ApiResponse<bool>.FailureResult("Enter a current authenticator code or an unused recovery code.");
         }
 
         // 3. Disable MFA and wipe sensitive tokens
@@ -833,9 +822,10 @@ public class MfaService : IMfaService
             Tenant = user.Company != null ? MapToTenantDto(user.Company) : null,
             RequiresTwoFactor = false,
             RequiresMfa = false,
-            MustEnrollTwoFactor = user.RoleId == 1 && !user.IsTwoFactorEnabled,
+            MustEnrollTwoFactor = backend.Middleware.AccountGateMiddleware.MustEnrollMfa(user, await _securityPolicy.GetAsync(ct)),
             MustChangePassword = user.MustChangePassword
         };
+        responseDto.User.MustEnrollTwoFactor = responseDto.MustEnrollTwoFactor;
 
         return ApiResponse<LoginResponseDto>.SuccessResult(responseDto, "Two-factor verification successful.");
     }
@@ -922,5 +912,37 @@ public class MfaService : IMfaService
             Currency = tenant.Currency,
             BusinessHours = tenant.BusinessHours
         };
+    }
+
+    /// <summary>
+    /// Verifies a code against the user's ACTIVE TOTP secret, or consumes an unused recovery code.
+    /// </summary>
+    private async Task<bool> VerifyCurrentSecondFactorAsync(User user, UserMfaSetting? setting, string? code, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return false;
+        var cleanCode = code.Trim().Replace(" ", "").Replace("-", "");
+
+        try
+        {
+            if (setting != null && !string.IsNullOrWhiteSpace(setting.SecretEncrypted))
+            {
+                if (_totpService.ValidateTotp(_encryptionService.DecryptSecret(setting.SecretEncrypted), cleanCode)) return true;
+            }
+            else if (!string.IsNullOrWhiteSpace(user.TwoFactorSecret) && _totpService.ValidateTotp(user.TwoFactorSecret, cleanCode))
+            {
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "MFA secret could not be decrypted for user {UserId}", user.Id);
+        }
+
+        var codeHash = _totpService.HashRecoveryCode(code);
+        var recovery = await _context.MfaRecoveryCodes
+            .FirstOrDefaultAsync(c => c.UserId == user.Id && c.CodeHash == codeHash && c.UsedAt == null, ct);
+        if (recovery == null) return false;
+        recovery.UsedAt = DateTime.UtcNow;
+        return true;
     }
 }

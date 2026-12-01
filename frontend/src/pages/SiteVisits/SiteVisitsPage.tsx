@@ -630,7 +630,7 @@ export const SiteVisitsPage: React.FC = () => {
         id: `aud-${Date.now()}`,
         timestamp: new Date().toISOString(),
         actorName: user?.name || 'Agent',
-        actorEmail: user?.email || 'agent@jaminbazaar.com',
+        actorEmail: user?.email || '',
         action: isRescheduled ? 'SITE_VISIT_RESCHEDULED' : `SITE_VISIT_${manageStatus.toUpperCase()}`,
         entityType: 'SiteVisit',
         entityId: String(oldVisit.id),

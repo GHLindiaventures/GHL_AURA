@@ -94,3 +94,7 @@ GHL details/
 
 # Local credential notes (never commit)
 twlio secret
+
+# Twilio credential notes (never commit)
+backend/twilio.txt
+**/twilio*.txt

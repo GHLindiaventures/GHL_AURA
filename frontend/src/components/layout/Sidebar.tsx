@@ -49,6 +49,7 @@ import {
   isTenantMatch,
 } from '../../services/ghlApiService';
 import { storageService } from '../../services/storageService';
+import { notificationService } from '../../services/notificationService';
 import { apiClient } from '../../services/apiClient';
 import { superAdminService } from '../../services/superAdminService';
 import { supportService } from '../../services/supportService';
@@ -247,7 +248,7 @@ let pendingServerUpdates: Record<string, { seenIds: Set<string>; lastSeenTime: n
 let isSyncingWithServer = false;
 
 export const pushBadgeStateToServer = async () => {
-  if (typeof apiClient === 'undefined' || apiClient.isMockMode()) return;
+  if (typeof apiClient === 'undefined') return;
   const routesToPush = { ...pendingServerUpdates };
   pendingServerUpdates = {};
   const entries = Object.entries(routesToPush);
@@ -267,7 +268,7 @@ export const pushBadgeStateToServer = async () => {
 };
 
 export const queueBadgeStateSync = (route: string, seenIds: string[], lastSeenTime?: number) => {
-  if (typeof apiClient === 'undefined' || apiClient.isMockMode()) return;
+  if (typeof apiClient === 'undefined') return;
   if (!pendingServerUpdates[route]) {
     pendingServerUpdates[route] = { seenIds: new Set(), lastSeenTime: 0 };
   }
@@ -288,7 +289,7 @@ export const queueBadgeStateSync = (route: string, seenIds: string[], lastSeenTi
 };
 
 export const syncBadgeStateWithServer = async (tenantId: string, userId: string) => {
-  if (typeof apiClient === 'undefined' || apiClient.isMockMode() || !userId || userId === 'anonymous') return;
+  if (typeof apiClient === 'undefined' || !userId || userId === 'anonymous') return;
   if (isSyncingWithServer) return;
   isSyncingWithServer = true;
 
@@ -883,11 +884,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentRoute, onNavigate }) =>
       // 14. Notifications
       try {
         if (currentRoute === 'notifications') {
-          storageService.markAllNotificationsRead(tenantId, user?.id ? String(user.id) : undefined);
+          notificationService.markAllRead().catch(() => {});
           setNotificationsCount(0);
-        } else {
-          const notifs = storageService.getNotifications(tenantId, user?.id, user?.role?.code) || [];
-          setNotificationsCount(notifs.filter((n: any) => !n.read).length);
+        } else if (user?.id) {
+          notificationService.getAll(tenantId).then((notifs) => {
+            setNotificationsCount(notifs.filter((n) => !n.read).length);
+          }).catch(() => {});
         }
       } catch {}
 
@@ -924,7 +926,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentRoute, onNavigate }) =>
       if (!tenantId || !user) return;
       updateSyncCounts();
 
-      if (apiClient.isMockMode()) return;
 
       try {
         // Follow-ups
@@ -1365,9 +1366,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentRoute, onNavigate }) =>
         { id: 'admin-companies', label: 'Companies (Tenants)', icon: <Building2 size={18} /> },
         { id: 'admin-users', label: 'Cross-Tenant Users', icon: <Users size={18} /> },
         { id: 'admin-leads', label: 'Platform Leads', icon: <TrendingUp size={18} /> },
-        { id: 'admin-converted-customers', label: 'Converted Customers', icon: <UserCheck size={18} /> },
         { id: 'admin-roles', label: 'Role Management', icon: <Shield size={18} /> },
-        { id: 'admin-features', label: 'Feature Packages', icon: <Sparkles size={18} /> },
         { id: 'admin-call-config', label: 'Call Configuration', icon: <PhoneCall size={18} /> },
         { id: 'admin-documents', label: 'Platform Documents', icon: <FolderArchive size={18} /> },
         { id: 'admin-audit', label: 'Platform Audit Logs', icon: <FileCheck size={18} /> },

@@ -15,37 +15,11 @@ import {
 } from 'lucide-react';
 import { NotificationItem, User as UserType } from '../../types';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/common/Modal';
-import { storageService } from '../../services/storageService';
+import { notificationService, SentBroadcastDto } from '../../services/notificationService';
+import { apiClient, ApiResponse } from '../../services/apiClient';
 import './NotificationsPage.css';
-
-const getStoredUsers = (tenantSlug?: string): UserType[] => {
-  try {
-    const raw = localStorage.getItem('nexus_users');
-    const users = raw ? JSON.parse(raw) : [];
-    return tenantSlug ? users.filter((u: any) => u.companySlug === tenantSlug) : users;
-  } catch {
-    return [];
-  }
-};
-
-const getStoredNotifications = (tenantId?: string, userId?: string, roleCode?: string): NotificationItem[] => {
-  return storageService.getNotifications(tenantId, userId, roleCode);
-};
-
-const markAllStoredNotificationsRead = (tenantId?: string, userId?: string) => {
-  storageService.markAllNotificationsRead(tenantId, userId);
-  window.dispatchEvent(new Event('nexus_storage_updated'));
-};
-
-const createStoredNotification = (notif: NotificationItem) => {
-  storageService.createNotification(notif);
-};
-
-const markStoredNotificationRead = (id: string) => {
-  storageService.markNotificationRead(id);
-  window.dispatchEvent(new Event('nexus_storage_updated'));
-};
 
 interface NotificationsPageProps {
   onNavigate: (route: string) => void;
@@ -53,6 +27,7 @@ interface NotificationsPageProps {
 
 export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate }) => {
   const { tenant, user } = useAuth();
+  const toast = useToast();
   const roleCode = user?.role?.code;
   const isAdmin =
     (roleCode as string) === 'company_admin' ||
@@ -60,7 +35,10 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
     roleCode === 'super_admin';
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [sentBroadcasts, setSentBroadcasts] = useState<SentBroadcastDto[]>([]);
+  const [tenantUsers, setTenantUsers] = useState<UserType[]>([]);
   const [activeTab, setActiveTab] = useState<'all' | 'unread' | 'urgent' | 'sent'>('all');
+  const [isSending, setIsSending] = useState(false);
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -72,21 +50,54 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
   const [actionLink, setActionLink] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Load tenant users for recipient dropdown
-  const tenantUsers: UserType[] = useMemo(() => {
-    return getStoredUsers(tenant?.slug) || [];
-  }, [tenant?.slug]);
+  useEffect(() => {
+    if (!isAdmin) return;
+    apiClient
+      .get<ApiResponse<any[]>>('/adminusers')
+      .then((res) => {
+        const rows = Array.isArray(res?.data) ? res.data : [];
+        setTenantUsers(
+          rows.map((u: any) => ({
+            id: String(u.id),
+            name: u.name || u.email,
+            email: u.email,
+            phone: u.phone || '',
+            status: u.status || 'Active',
+            role: {
+              id: String(u.roleId || ''),
+              name: u.roleName || u.role?.name || 'User',
+              code: (u.roleCode || u.role?.code || 'sales_executive') as any,
+              permissions: [],
+            },
+          }))
+        );
+      })
+      .catch(() => setTenantUsers([]));
+  }, [isAdmin, tenant?.id]);
 
   const loadData = () => {
-    setNotifications(getStoredNotifications(tenant?.id, user?.id, user?.role?.code));
+    notificationService
+      .getAll(tenant?.id)
+      .then(setNotifications)
+      .catch(() => {});
+    if (isAdmin) {
+      notificationService
+        .getSentBroadcasts()
+        .then(setSentBroadcasts)
+        .catch(() => {});
+    }
   };
 
   useEffect(() => {
     loadData();
     const handleUpdate = () => loadData();
+    window.addEventListener('nexus_notifications_updated', handleUpdate);
     window.addEventListener('nexus_storage_updated', handleUpdate);
-    return () => window.removeEventListener('nexus_storage_updated', handleUpdate);
-  }, [tenant?.id, tenant?.slug, user?.id, user?.role?.code]);
+    return () => {
+      window.removeEventListener('nexus_notifications_updated', handleUpdate);
+      window.removeEventListener('nexus_storage_updated', handleUpdate);
+    };
+  }, [tenant?.id, user?.id, isAdmin]);
 
   // Check if opened via TopBar quick alert shortcut
   useEffect(() => {
@@ -98,24 +109,19 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
     }
   }, [isAdmin]);
 
-  const handleMarkAll = () => {
-    markAllStoredNotificationsRead(tenant?.id, user?.id ? String(user.id) : undefined);
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
-  };
-
-  // Helper to get descriptive recipient label
-  const getRecipientLabel = (val: string): string => {
-    if (val === 'all') return `All Users in ${tenant?.name || 'Company'}`;
-    if (val === 'role:sales_executive') return 'All Sales Executives';
-    if (val === 'role:irm') return 'All IRMs (Investor Relations)';
-    const foundUser = tenantUsers.find(u => u.id === val);
-    if (foundUser) return `${foundUser.name} (${foundUser.role.name})`;
-    return val;
+  const handleMarkAll = async () => {
+    try {
+      await notificationService.markAllRead();
+      setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to mark notifications as read.');
+    }
   };
 
   // Submit Alert Creation
-  const handleSendAlert = (e: React.FormEvent) => {
+  const handleSendAlert = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSending) return;
     if (!title.trim()) {
       setErrorMsg('Please enter a notification title.');
       return;
@@ -125,57 +131,68 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
       return;
     }
 
-    const isRoleTarget = targetRecipient.startsWith('role:');
-    const targetRole = isRoleTarget ? targetRecipient.replace('role:', '') : undefined;
-    const targetUserId = isRoleTarget ? 'all' : targetRecipient;
+    const target =
+      targetRecipient === 'all' || targetRecipient.startsWith('role:')
+        ? targetRecipient
+        : `user:${targetRecipient}`;
 
-    const newNotification: NotificationItem = {
-      id: `notif-${Date.now()}`,
-      companyId: tenant?.id || 't-ghl-01',
-      companySlug: tenant?.slug || 'ghl',
-      type: category,
-      title: title.trim(),
-      message: message.trim(),
-      timestamp: 'Just now',
-      read: false,
-      link: actionLink.trim() || undefined,
-      targetUserId,
-      targetUserName: getRecipientLabel(targetRecipient),
-      targetRole,
-      createdById: user?.id,
-      createdByName: `${user?.name} (${user?.role?.name || 'Admin'})`,
-      priority,
-      createdAt: new Date().toISOString(),
-    };
-
-    createStoredNotification(newNotification);
-
-    // Reset Form & Close
-    setTitle('');
-    setMessage('');
-    setActionLink('');
-    setTargetRecipient('all');
-    setPriority('urgent');
-    setCategory('alert');
+    setIsSending(true);
     setErrorMsg('');
-    setIsModalOpen(false);
+    try {
+      const res = await notificationService.broadcast({
+        title: title.trim(),
+        message: message.trim(),
+        type: category,
+        priority,
+        link: actionLink.trim() || undefined,
+        target,
+      });
+      toast.success(`Notification sent to ${res.recipients} user(s).`);
+      setTitle('');
+      setMessage('');
+      setActionLink('');
+      setTargetRecipient('all');
+      setPriority('urgent');
+      setCategory('alert');
+      setIsModalOpen(false);
+      loadData();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to send notification.');
+    } finally {
+      setIsSending(false);
+    }
   };
 
   // Filtered notifications based on active tab
-  const filteredNotifications = useMemo(() => {
+  const filteredNotifications = useMemo<NotificationItem[]>(() => {
+    if (activeTab === 'sent') {
+      return sentBroadcasts.map((b) => ({
+        id: b.broadcastId,
+        companyId: tenant?.id || '',
+        type: (b.type as NotificationItem['type']) || 'alert',
+        title: b.title,
+        message: b.message,
+        timestamp: new Date(b.createdAt).toLocaleString(),
+        read: true,
+        link: b.link || undefined,
+        targetUserName: `${b.target} (${b.recipients} recipients)`,
+        createdByName: user?.name || undefined,
+        priority: (b.priority as NotificationItem['priority']) || 'normal',
+        createdAt: b.createdAt,
+      }));
+    }
     return notifications.filter(n => {
       if (activeTab === 'unread') return !n.read;
       if (activeTab === 'urgent') return n.priority === 'urgent' || n.type === 'alert' || n.type === 'broadcast';
-      if (activeTab === 'sent') return n.createdById === user?.id;
       return true;
     });
-  }, [notifications, activeTab, user?.id]);
+  }, [notifications, sentBroadcasts, activeTab, tenant?.id]);
 
   const unreadCount = notifications.filter(n => !n.read).length;
   const urgentCount = notifications.filter(
     n => n.priority === 'urgent' || n.type === 'alert' || n.type === 'broadcast'
   ).length;
-  const sentCount = notifications.filter(n => n.createdById === user?.id).length;
+  const sentCount = sentBroadcasts.length;
 
   return (
     <div className="notifications-page-container">
@@ -251,8 +268,10 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
                 key={n.id}
                 className={`notification-item-row ${!n.read ? 'unread' : ''} ${isUrgent ? 'row-urgent' : ''}`}
                 onClick={() => {
-                  markStoredNotificationRead(n.id);
-                  setNotifications(prev => prev.map(item => item.id === n.id ? { ...item, read: true } : item));
+                  if (activeTab !== 'sent' && !n.read) {
+                    notificationService.markRead(n.id).catch(() => {});
+                    setNotifications(prev => prev.map(item => item.id === n.id ? { ...item, read: true } : item));
+                  }
                   if (n.link) onNavigate(n.link.replace('/', ''));
                 }}
               >

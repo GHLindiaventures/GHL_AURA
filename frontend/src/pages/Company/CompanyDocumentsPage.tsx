@@ -28,9 +28,7 @@ import { DocumentItem } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { apiClient } from '../../services/apiClient';
 import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
-import { isMockMode } from '../../config/environment';
 import { Modal } from '../../components/common/Modal';
-import { superAdminService } from '../../services/superAdminService';
 import './CompanyDocumentsPage.css';
 
 const COMPANY_CATEGORIES = [
@@ -100,39 +98,15 @@ export const CompanyDocumentsPage: React.FC = () => {
     else setIsLoading(true);
 
     try {
-      if (isMockMode()) {
-        // In mock mode, combine local platform documents for this tenant + company documents
-        const platformDocs = await superAdminService.getPlatformDocuments({
-          tenantId: String(companyId),
-          audience: isAdmin ? 'all' : 'all_users',
-        });
-
-        const raw = localStorage.getItem('nexus_documents');
-        const companyDocs: DocumentItem[] = raw ? JSON.parse(raw) : [];
-        const filteredCompanyDocs = companyDocs.filter(d => d.entityType === 'company');
-
-        // Merge without duplicate IDs
-        const map = new Map<string, DocumentItem>();
-        platformDocs.forEach(d => map.set(d.id, d));
-        filteredCompanyDocs.forEach(d => map.set(d.id, d));
-
-        const docList = Array.from(map.values());
-        setDocuments(docList);
+      const res = await apiClient.get<any>(`/documents?entityType=company&entityId=${companyId}`);
+      if (res.success && Array.isArray(res.data)) {
+        setDocuments(res.data);
         const uid = user?.id ? String(user.id) : (user?.email ? user.email.toLowerCase().trim() : '');
         const tenantId = tenant?.id || tenant?.slug || 'ghl';
         const getDocKey = (d: any) => String(d.id || d.url || d.title || d.name);
-        markRouteSeen(tenantId, uid, 'company-documents', docList, getDocKey);
+        markRouteSeen(tenantId, uid, 'company-documents', res.data, getDocKey);
       } else {
-        const res = await apiClient.get<any>(`/documents?entityType=company&entityId=${companyId}`);
-        if (res.success && Array.isArray(res.data)) {
-          setDocuments(res.data);
-          const uid = user?.id ? String(user.id) : (user?.email ? user.email.toLowerCase().trim() : '');
-          const tenantId = tenant?.id || tenant?.slug || 'ghl';
-          const getDocKey = (d: any) => String(d.id || d.url || d.title || d.name);
-          markRouteSeen(tenantId, uid, 'company-documents', res.data, getDocKey);
-        } else {
-          setDocuments([]);
-        }
+        setDocuments([]);
       }
     } catch (err: any) {
       console.error('Failed to load company documents:', err);
@@ -211,53 +185,24 @@ export const CompanyDocumentsPage: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      if (isMockMode()) {
-        const newDoc: DocumentItem = {
-          id: `doc-comp-${Date.now()}`,
-          name: formName.trim() || formFile.name,
-          size: `${(formFile.size / 1024).toFixed(1)} KB`,
-          type: formFile.type || 'application/pdf',
-          uploadedBy: user?.name || 'Company Admin',
-          uploadedAt: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-          category: formCategory,
-          entityType: 'company',
-          entityId: String(companyId),
-          isPlatformShared: false,
-          description: formDescription.trim(),
-          fileUrl: '#'
-        };
+      const formData = new FormData();
+      formData.append('file', formFile);
+      formData.append('name', formName.trim() || formFile.name);
+      formData.append('category', formCategory);
+      formData.append('entityType', 'company');
+      formData.append('entityId', String(companyId));
+      formData.append('description', formDescription.trim());
 
-        const raw = localStorage.getItem('nexus_documents');
-        const docs: DocumentItem[] = raw ? JSON.parse(raw) : [];
-        docs.unshift(newDoc);
-        localStorage.setItem('nexus_documents', JSON.stringify(docs));
-        window.dispatchEvent(new Event('nexus_storage_updated'));
-
-        showToast('success', `"${newDoc.name}" uploaded to company resources.`);
+      const res = await apiClient.postFormData<any>('/documents', formData);
+      if (res.success && res.data) {
+        showToast('success', `"${res.data.name}" uploaded successfully.`);
         setIsUploadModalOpen(false);
         setFormFile(null);
         setFormName('');
         setFormDescription('');
+        loadDocuments(true);
       } else {
-        const formData = new FormData();
-        formData.append('file', formFile);
-        formData.append('name', formName.trim() || formFile.name);
-        formData.append('category', formCategory);
-        formData.append('entityType', 'company');
-        formData.append('entityId', String(companyId));
-        formData.append('description', formDescription.trim());
-
-        const res = await apiClient.postFormData<any>('/documents', formData);
-        if (res.success && res.data) {
-          showToast('success', `"${res.data.name}" uploaded successfully.`);
-          setIsUploadModalOpen(false);
-          setFormFile(null);
-          setFormName('');
-          setFormDescription('');
-          loadDocuments(true);
-        } else {
-          showToast('error', res.message || 'Failed to upload document.');
-        }
+        showToast('error', res.message || 'Failed to upload document.');
       }
     } catch (err: any) {
       console.error('Failed to upload company document:', err);
@@ -271,20 +216,9 @@ export const CompanyDocumentsPage: React.FC = () => {
     if (!window.confirm(`Are you sure you want to remove "${doc.name}"?`)) return;
 
     try {
-      if (isMockMode()) {
-        const raw = localStorage.getItem('nexus_documents');
-        if (raw) {
-          const docs: DocumentItem[] = JSON.parse(raw);
-          const filtered = docs.filter(d => d.id !== doc.id);
-          localStorage.setItem('nexus_documents', JSON.stringify(filtered));
-          window.dispatchEvent(new Event('nexus_storage_updated'));
-        }
-        showToast('success', 'Document removed.');
-      } else {
-        await apiClient.delete(`/documents/${doc.id}`);
-        showToast('success', 'Document removed successfully.');
-        setDocuments(prev => prev.filter(d => d.id !== doc.id));
-      }
+      await apiClient.delete(`/documents/${doc.id}`);
+      showToast('success', 'Document removed successfully.');
+      setDocuments(prev => prev.filter(d => d.id !== doc.id));
     } catch (err: any) {
       console.error('Failed to delete document:', err);
       showToast('error', 'Failed to remove document.');

@@ -1,15 +1,19 @@
+using System.Net;
+using System.Threading.RateLimiting;
 using backend.Extensions;
 using backend.Middleware;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi.Models;
 
-// S1: Load .env file (if present) before any configuration is read.
-// This allows developers to keep secrets out of appsettings.json by placing
-// a backend/.env file with environment-variable-style overrides, e.g.:
-//   ConnectionStrings__DefaultConnection=Host=...
-//   JwtSettings__SecretKey=...
-// The file is optional; if missing, standard env vars / appsettings.json apply.
-DotNetEnv.Env.TraversePath().Load();
+// S1: Load a .env file (if present, searching parent folders) before any configuration is read.
+// Existing servers may rely on it for ConnectionStrings__DefaultConnection / JwtSettings__SecretKey, so it is kept
+// in every environment. NoClobber: variables already set in the real environment always win over the .env file.
+// Set LOAD_DOTENV=false to disable it (recommended once the host provides real environment variables).
+if (!string.Equals(Environment.GetEnvironmentVariable("LOAD_DOTENV"), "false", StringComparison.OrdinalIgnoreCase))
+{
+    DotNetEnv.Env.NoClobber().TraversePath().Load();
+}
 
 // Ensure wwwroot directory exists to avoid PhysicalFileProvider DirectoryNotFoundException
 var wwwrootDirectory = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
@@ -19,7 +23,9 @@ if (!Directory.Exists(wwwrootDirectory))
 }
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Configuration.AddUserSecrets<Program>(optional: true);
+// User secrets: WebApplication.CreateBuilder already adds them in Development only, and BEFORE environment
+// variables, so environment variables take precedence. (The previous explicit AddUserSecrets call ran in every
+// environment and was added after env vars, letting a developer machine's secrets override everything.)
 
 // Configure clean terminal output (Phase 4b): silence noisy SQL query & request logging unless LOG_LEVEL=debug
 var isDebugLogging = string.Equals(Environment.GetEnvironmentVariable("LOG_LEVEL"), "debug", StringComparison.OrdinalIgnoreCase);
@@ -44,8 +50,15 @@ builder.Services.AddControllers()
 builder.Services.AddApplicationServices(builder.Configuration);
 
 // 3. Add JWT Authentication & Authorization
-builder.Services.AddJwtAuthentication(builder.Configuration);
-builder.Services.AddAuthorization();
+builder.Services.AddJwtAuthentication(builder.Configuration, builder.Environment);
+// Fallback policy: any endpoint without an explicit [Authorize]/[AllowAnonymous] requires an authenticated user,
+// so a new controller can never be accidentally public.
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
+});
 builder.Services.AddSignalR();
 builder.Services.AddHostedService<backend.Services.Implementations.JaminHoldExpiryBackgroundService>();
 
@@ -64,13 +77,80 @@ builder.Services.AddCors(options =>
     });
 });
 
+// 4b. Rate limiting. Named policies are applied on controllers/actions via [EnableRateLimiting("name")].
+//     Limits are per minute and can be tuned via RateLimiting:* settings.
+var rateLimitSection = builder.Configuration.GetSection("RateLimiting");
+var authPerMinute = rateLimitSection.GetValue<int?>("AuthPerMinute") ?? 10;
+var otpPerMinute = rateLimitSection.GetValue<int?>("OtpPerMinute") ?? 5;
+var publicPerMinute = rateLimitSection.GetValue<int?>("PublicPerMinute") ?? 30;
+var aiPerMinute = rateLimitSection.GetValue<int?>("AiPerMinute") ?? 20;
+var globalPerMinute = rateLimitSection.GetValue<int?>("GlobalPerMinute") ?? 600;
+
+static string ClientIpKey(HttpContext ctx) => ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+static FixedWindowRateLimiterOptions PerMinute(int permits) => new()
+{
+    PermitLimit = Math.Max(1, permits),
+    Window = TimeSpan.FromMinutes(1),
+    QueueLimit = 0,
+    AutoReplenishment = true
+};
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        var response = context.HttpContext.Response;
+        response.StatusCode = StatusCodes.Status429TooManyRequests;
+        response.ContentType = "application/json";
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+        {
+            response.Headers.RetryAfter = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
+        }
+        var body = System.Text.Json.JsonSerializer.Serialize(
+            backend.DTOs.Common.ApiResponse<object>.FailureResult("Too many requests. Please wait a moment and try again."),
+            new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
+        await response.WriteAsync(body, cancellationToken);
+    };
+
+    options.AddPolicy("auth", ctx => RateLimitPartition.GetFixedWindowLimiter($"auth:{ClientIpKey(ctx)}", _ => PerMinute(authPerMinute)));
+    options.AddPolicy("otp", ctx => RateLimitPartition.GetFixedWindowLimiter($"otp:{ClientIpKey(ctx)}", _ => PerMinute(otpPerMinute)));
+    options.AddPolicy("public", ctx => RateLimitPartition.GetFixedWindowLimiter($"public:{ClientIpKey(ctx)}", _ => PerMinute(publicPerMinute)));
+    options.AddPolicy("ai", ctx =>
+    {
+        var userId = ctx.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                     ?? ctx.User?.FindFirst("sub")?.Value;
+        var key = !string.IsNullOrEmpty(userId) ? $"ai:user:{userId}" : $"ai:ip:{ClientIpKey(ctx)}";
+        return RateLimitPartition.GetFixedWindowLimiter(key, _ => PerMinute(aiPerMinute));
+    });
+
+    // Generous global per-IP safety net. SignalR hubs are excluded so long-lived connections/negotiation
+    // are never throttled. Set RateLimiting:GlobalPerMinute to 0 to disable.
+    if (globalPerMinute > 0)
+    {
+        options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
+            ctx.Request.Path.StartsWithSegments("/hubs")
+                ? RateLimitPartition.GetNoLimiter("hubs")
+                : RateLimitPartition.GetFixedWindowLimiter($"global:{ClientIpKey(ctx)}", _ => PerMinute(globalPerMinute)));
+    }
+});
+
+// 4c. Response compression (Brotli/Gzip, also over HTTPS).
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+});
+
 // 5. Configure Swagger with JWT Bearer UI
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo
     {
-        Title = "NexusSales Platform API",
+        Title = "GHL AURA Platform API",
         Version = "v1",
         Description = "Customer Sales Executive Management Platform & Real-Time Calling Engine API"
     });
@@ -107,14 +187,9 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
-    var connectionString = config.GetConnectionString("DefaultConnection");
-    if (string.IsNullOrWhiteSpace(connectionString))
-    {
-        connectionString = config["ConnectionStrings:DefaultConnection"]
-            ?? config["ConnectionString:DefaultConnection"];
-    }
-    var hasValidConnectionString = !string.IsNullOrWhiteSpace(connectionString) && !connectionString.Equals("InMemory", StringComparison.OrdinalIgnoreCase);
-    var useInMemory = config.GetValue<bool>("UseInMemoryDatabase", !hasValidConnectionString) || !hasValidConnectionString;
+    var startupLogger = app.Logger;
+    // Throws when no connection string is configured; in-memory only when explicitly requested.
+    var (useInMemory, _) = ServiceExtensions.ResolveDatabaseConfiguration(config);
     var ensureCreatedForDevelopment = config.GetValue<bool>("Database:EnsureCreated");
     if (ensureCreatedForDevelopment && !app.Environment.IsDevelopment())
     {
@@ -124,16 +199,26 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<backend.Data.ApplicationDbContext>();
     if (useInMemory)
     {
-        Console.WriteLine("[Database] WARNING: Running with in-memory database. Password changes and state will not persist across restarts.");
+        if (!app.Environment.IsDevelopment())
+        {
+            startupLogger.LogWarning("################################################################################");
+            startupLogger.LogWarning("[Database] IN-MEMORY DATABASE EXPLICITLY ENABLED OUTSIDE DEVELOPMENT (environment: {Environment}). " +
+                                     "ALL DATA IS LOST ON RESTART. This must only be used for isolated testing.", app.Environment.EnvironmentName);
+            startupLogger.LogWarning("################################################################################");
+        }
+        else
+        {
+            startupLogger.LogWarning("[Database] Running with an in-memory database (explicitly requested). State will not persist across restarts.");
+        }
         db.Database.EnsureCreated();
     }
     else
     {
-        Console.WriteLine($"[Database] Connected to persistent database provider: {db.Database.ProviderName}");
+        startupLogger.LogInformation("[Database] Connected to persistent database provider: {Provider}", db.Database.ProviderName);
         if (ensureCreatedForDevelopment)
         {
             db.Database.EnsureCreated();
-            Console.WriteLine("[Database] Development schema initialized from the current EF model; EF migrations are skipped.");
+            startupLogger.LogInformation("[Database] Development schema initialized from the current EF model; EF migrations are skipped.");
         }
         try
         {
@@ -160,7 +245,7 @@ using (var scope = app.Services.CreateScope())
         catch (Exception ex)
         {
             var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-            logger.LogWarning(ex, "Database schema sync for roles skipped: {Message}", ex.Message);
+            logger.LogError(ex, "Database schema sync for roles failed: {Message}", ex.Message);
         }
 
         try
@@ -179,11 +264,6 @@ using (var scope = app.Services.CreateScope())
                     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'tenants') THEN
                         ALTER TABLE tenants ADD COLUMN IF NOT EXISTS ""IsProtected"" boolean NOT NULL DEFAULT FALSE;
                         UPDATE tenants SET ""IsProtected"" = TRUE WHERE ""Id"" IN (1, 2) OR ""Slug"" IN ('ghl', 'jamin');
-                        UPDATE tenants SET ""SubscriptionPlan"" = 'Wealth Advisory Enterprise Suite' WHERE ""Id"" IN (1, 2) OR ""Slug"" IN ('ghl', 'jamin');
-                    END IF;
-
-                    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'roles') THEN
-                        UPDATE roles SET ""IsActive"" = FALSE WHERE ""Code"" IN ('sales_manager', 'presales_rep');
                     END IF;
 
                     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'Documents') THEN
@@ -365,21 +445,13 @@ using (var scope = app.Services.CreateScope())
 
                     CREATE INDEX IF NOT EXISTS ix_platform_ticket_events_ticket_id ON platform_ticket_events (""TicketId"");
                     CREATE INDEX IF NOT EXISTS ix_platform_ticket_events_created_at ON platform_ticket_events (""CreatedAt"");
-
-                    -- Purge obsolete mock tickets setting
-                    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'PlatformSettings') THEN
-                        DELETE FROM ""PlatformSettings"" WHERE ""Key"" = 'platform_support_tickets';
-                    END IF;
-                    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'platform_settings') THEN
-                        DELETE FROM platform_settings WHERE ""Key"" = 'platform_support_tickets';
-                    END IF;
                 END $$;
             ");
         }
         catch (Exception ex)
         {
             var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-            logger.LogWarning(ex, "Database schema sync for security and sessions skipped: {Message}", ex.Message);
+            logger.LogError(ex, "Database schema sync for security and sessions failed: {Message}", ex.Message);
         }
         try
         {
@@ -485,94 +557,7 @@ using (var scope = app.Services.CreateScope())
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[Database Init Warning] {ex.Message}");
-        }
-
-        // Patch: reconcile leads whose KYC/Investor records are Approved
-        try
-        {
-            var reconcileSql = @"
-                -- 1. Active Opportunities
-                UPDATE leads
-                SET ""Status"" = 'In Opportunity', ""UpdatedAt"" = NOW()
-                WHERE ""Status"" != 'In Opportunity'
-                  AND EXISTS (
-                    SELECT 1 FROM ghl_deals d
-                    WHERE d.""CompanyId"" = leads.""CompanyId""
-                      AND LOWER(TRIM(d.""Stage"")) IN ('investment_opportunity', 'opportunity', 'term_sheet', 'committed')
-                      AND (
-                        (d.""CustomerId"" IS NOT NULL AND d.""CustomerId"" = leads.""Id"")
-                        OR LOWER(TRIM(d.""CustomerName"")) = LOWER(TRIM(leads.""Name""))
-                      )
-                  );
-
-                -- 2. Active KYC In Progress
-                UPDATE leads
-                SET ""Status"" = 'KYC In Progress', ""UpdatedAt"" = NOW()
-                WHERE ""Status"" NOT IN ('In Opportunity', 'Converted', 'KYC In Progress')
-                  AND (
-                    EXISTS (
-                        SELECT 1 FROM ghl_deals d
-                        WHERE d.""CompanyId"" = leads.""CompanyId""
-                          AND LOWER(TRIM(d.""Stage"")) IN ('qualified_investor', 'qualified')
-                          AND (
-                            (d.""CustomerId"" IS NOT NULL AND d.""CustomerId"" = leads.""Id"")
-                            OR LOWER(TRIM(d.""CustomerName"")) = LOWER(TRIM(leads.""Name""))
-                          )
-                    )
-                    OR EXISTS (
-                        SELECT 1 FROM ""InvestorKycs"" k
-                        WHERE k.""CompanyId"" = leads.""CompanyId""
-                          AND k.""Status"" IN (0, 1, 2)
-                          AND (
-                            (k.""Phone"" IS NOT NULL AND RIGHT(REGEXP_REPLACE(k.""Phone"", '\D', '', 'g'), 10) = RIGHT(REGEXP_REPLACE(leads.""Phone"", '\D', '', 'g'), 10))
-                            OR (k.""Email"" IS NOT NULL AND LOWER(TRIM(k.""Email"")) = LOWER(TRIM(leads.""Email"")))
-                            OR LOWER(TRIM(k.""InvestorName"")) = LOWER(TRIM(leads.""Name""))
-                          )
-                    )
-                  );
-
-                -- 3. Won / Converted Investors (without active opportunity)
-                UPDATE leads
-                SET ""Status"" = 'Converted', ""UpdatedAt"" = NOW()
-                WHERE ""Status"" NOT IN ('In Opportunity', 'Converted')
-                  AND (
-                    EXISTS (
-                        SELECT 1 FROM ghl_deals d
-                        WHERE d.""CompanyId"" = leads.""CompanyId""
-                          AND LOWER(TRIM(d.""Stage"")) IN ('converted', 'won')
-                          AND (
-                            (d.""CustomerId"" IS NOT NULL AND d.""CustomerId"" = leads.""Id"")
-                            OR LOWER(TRIM(d.""CustomerName"")) = LOWER(TRIM(leads.""Name""))
-                          )
-                    )
-                    OR EXISTS (
-                        SELECT 1 FROM ""Investors"" i
-                        WHERE i.""CompanyId"" = leads.""CompanyId""
-                          AND i.""Status"" = 1
-                          AND (
-                            (i.""Phone"" IS NOT NULL AND RIGHT(REGEXP_REPLACE(i.""Phone"", '\D', '', 'g'), 10) = RIGHT(REGEXP_REPLACE(leads.""Phone"", '\D', '', 'g'), 10))
-                            OR (i.""Email"" IS NOT NULL AND LOWER(TRIM(i.""Email"")) = LOWER(TRIM(leads.""Email"")))
-                            OR LOWER(TRIM(i.""Name"")) = LOWER(TRIM(leads.""Name""))
-                          )
-                    )
-                    OR EXISTS (
-                        SELECT 1 FROM ""InvestorKycs"" k
-                        WHERE k.""CompanyId"" = leads.""CompanyId""
-                          AND k.""Status"" = 3
-                          AND (
-                            (k.""Phone"" IS NOT NULL AND RIGHT(REGEXP_REPLACE(k.""Phone"", '\D', '', 'g'), 10) = RIGHT(REGEXP_REPLACE(leads.""Phone"", '\D', '', 'g'), 10))
-                            OR (k.""Email"" IS NOT NULL AND LOWER(TRIM(k.""Email"")) = LOWER(TRIM(leads.""Email"")))
-                            OR LOWER(TRIM(k.""InvestorName"")) = LOWER(TRIM(leads.""Name""))
-                          )
-                    )
-                  );
-            ";
-            db.Database.ExecuteSqlRaw(reconcileSql);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[Lead Reconciliation Warning] {ex.Message}");
+            startupLogger.LogError(ex, "[Database Init] Followups/users/call_records schema sync failed");
         }
 
         // ── Jamin Bazaar Database Schema & Initial Data Sync ───────────────────
@@ -863,6 +848,11 @@ using (var scope = app.Services.CreateScope())
                     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'notifications') THEN
                         ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""LeadId"" integer;
                         ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""CustomerId"" integer;
+                        ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""Priority"" character varying(30) NOT NULL DEFAULT 'normal';
+                        ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""Link"" character varying(500);
+                        ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""SenderName"" character varying(200);
+                        ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""BroadcastId"" character varying(64);
+                        ALTER TABLE notifications ADD COLUMN IF NOT EXISTS ""TargetLabel"" character varying(200);
                     END IF;
 
                     -- 10. Add helpful indexes
@@ -885,6 +875,42 @@ using (var scope = app.Services.CreateScope())
                 END $$;
             ";
             db.Database.ExecuteSqlRaw(jaminSql);
+
+            // Integrity constraints (idempotent). Each runs on its own so one failure (e.g. pre-existing
+            // duplicate rows that must be cleaned up manually) does not block the others.
+            var jaminConstraints = new (string Name, string Sql)[]
+            {
+                // Mirrors ApplicationDbContext: at most one active booking per plot.
+                ("IX_jamin_bookings_CompanyId_PlotId_Active", @"
+                    CREATE UNIQUE INDEX IF NOT EXISTS ""IX_jamin_bookings_CompanyId_PlotId_Active""
+                    ON jamin_bookings (""CompanyId"", ""PlotId"")
+                    WHERE ""PlotId"" IS NOT NULL AND ""Status"" IN ('Hold', 'Pending Verification', 'Booking Pending Verification', 'Token Paid', 'Token Verified', 'Agreement Signed', 'Registration Completed');"),
+                // Mirrors JaminPlotConfiguration: plot numbers are unique within a project.
+                ("IX_jamin_plots_ProjectId_PlotNumber", @"
+                    CREATE UNIQUE INDEX IF NOT EXISTS ""IX_jamin_plots_ProjectId_PlotNumber""
+                    ON jamin_plots (""ProjectId"", ""PlotNumber"");"),
+                // At most one active hold per plot (JaminHoldLedger.Active = 'Active').
+                ("UX_jamin_plot_holds_PlotId_Active", @"
+                    CREATE UNIQUE INDEX IF NOT EXISTS ""UX_jamin_plot_holds_PlotId_Active""
+                    ON jamin_plot_holds (""PlotId"")
+                    WHERE ""Status"" = 'Active';"),
+                // A transaction reference can be recorded only once per booking.
+                ("UX_jamin_payments_BookingId_TransactionReference", @"
+                    CREATE UNIQUE INDEX IF NOT EXISTS ""UX_jamin_payments_BookingId_TransactionReference""
+                    ON jamin_payments (""BookingId"", ""TransactionReference"")
+                    WHERE ""TransactionReference"" IS NOT NULL AND ""TransactionReference"" <> '';")
+            };
+            foreach (var (constraintName, constraintSql) in jaminConstraints)
+            {
+                try
+                {
+                    db.Database.ExecuteSqlRaw(constraintSql);
+                }
+                catch (Exception ex)
+                {
+                    startupLogger.LogError(ex, "[Jamin Bazaar] Could not create unique index {IndexName}. Existing duplicate rows must be resolved manually before it can be enforced.", constraintName);
+                }
+            }
 
             // SMS / WhatsApp messages sent through Twilio (all tenants).
             db.Database.ExecuteSqlRaw(@"
@@ -914,61 +940,16 @@ using (var scope = app.Services.CreateScope())
             try
             {
                 var created = backend.Services.Implementations.Jamin.JaminSiteVisitSync.BackfillScheduledLeads(db);
-                if (created > 0) Console.WriteLine($"[Jamin Bazaar] Backfilled {created} site visit(s) from scheduled leads.");
+                if (created > 0) startupLogger.LogInformation("[Jamin Bazaar] Backfilled {Count} site visit(s) from scheduled leads.", created);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[Jamin Bazaar] Site visit backfill skipped: {ex.Message}");
+                startupLogger.LogError(ex, "[Jamin Bazaar] Site visit backfill failed");
             }
 
-            // Jamin: "Not Interested" is stored as Junk with the reason "Not Interested".
+            // Real Jamin Bazaar Data Initialization: populate genuine DTCP plots only if not already present (insert-if-missing)
             try
             {
-                var moved = backend.Services.Implementations.Jamin.JaminLeadRules.MigrateNotInterestedToJunk(db);
-                if (moved > 0) Console.WriteLine($"[Jamin Bazaar] Moved {moved} Not Interested lead(s) to Junk.");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[Jamin Bazaar] Not Interested migration skipped: {ex.Message}");
-            }
-
-            // Real Jamin Bazaar Data Initialization: Purge legacy mock data & populate genuine DTCP plots
-            try
-            {
-                // 1. Purge any legacy mock Bangalore data in foreign-key safe order
-                db.Database.ExecuteSqlRaw(@"
-                    DELETE FROM jamin_payments WHERE ""BookingId"" IN (
-                        SELECT ""Id"" FROM jamin_bookings WHERE ""CompanyId"" = 2 AND (
-                            ""ProjectName"" LIKE '%Greenfield%' OR ""ProjectId"" IN (
-                                SELECT ""Id"" FROM jamin_projects WHERE ""CompanyId"" = 2 AND (
-                                    ""Name"" LIKE '%Greenfield%' OR ""Location"" LIKE '%Bengaluru%' OR ""Location"" LIKE '%Devanahalli%'
-                                )
-                            )
-                        )
-                    );
-                    DELETE FROM jamin_bookings WHERE ""CompanyId"" = 2 AND (
-                        ""ProjectName"" LIKE '%Greenfield%' OR ""ProjectId"" IN (
-                            SELECT ""Id"" FROM jamin_projects WHERE ""CompanyId"" = 2 AND (
-                                ""Name"" LIKE '%Greenfield%' OR ""Location"" LIKE '%Bengaluru%' OR ""Location"" LIKE '%Devanahalli%'
-                            )
-                        )
-                    );
-                    DELETE FROM site_visits WHERE ""TenantId"" = 2 AND ""ProjectId"" IN (
-                        SELECT ""Id"" FROM jamin_projects WHERE ""CompanyId"" = 2 AND (
-                            ""Name"" LIKE '%Greenfield%' OR ""Location"" LIKE '%Bengaluru%' OR ""Location"" LIKE '%Devanahalli%'
-                        )
-                    );
-                    DELETE FROM jamin_plots WHERE ""CompanyId"" = 2 AND ""ProjectId"" IN (
-                        SELECT ""Id"" FROM jamin_projects WHERE ""CompanyId"" = 2 AND (
-                            ""Name"" LIKE '%Greenfield%' OR ""Location"" LIKE '%Bengaluru%' OR ""Location"" LIKE '%Devanahalli%'
-                        )
-                    );
-                    DELETE FROM jamin_projects WHERE ""CompanyId"" = 2 AND (
-                        ""Name"" LIKE '%Greenfield%' OR ""Location"" LIKE '%Bengaluru%' OR ""Location"" LIKE '%Devanahalli%'
-                    );
-                ");
-                Console.WriteLine("[Jamin Bazaar] Purged legacy mock Greenfield plots, bookings, and projects.");
-
                 // 2. Populate Genuine DTCP-Approved Jamin Bazaar Projects if not already present
                 if (!db.JaminProjects.Any(p => p.CompanyId == 2 && p.Name.Contains("Shastri Nagar")))
                 {
@@ -1208,12 +1189,12 @@ using (var scope = app.Services.CreateScope())
                     }
 
                     db.SaveChanges();
-                    Console.WriteLine("[Jamin Bazaar] Successfully seeded 5 real DTCP-approved Tamil Nadu projects and plot inventories.");
+                    startupLogger.LogInformation("[Jamin Bazaar] Seeded 5 DTCP-approved Tamil Nadu projects and plot inventories.");
                 }
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[Jamin Seed Warning] {ex.Message} -> {ex.InnerException?.Message}");
+                startupLogger.LogError(ex, "[Jamin Bazaar] Project seed failed");
             }
 
             // Approved layout data (area statements, layout images, plot positions) from Data/JaminLayouts/*.json.
@@ -1223,16 +1204,16 @@ using (var scope = app.Services.CreateScope())
                 var layoutDir = Path.Combine(AppContext.BaseDirectory, "Data", "JaminLayouts");
                 foreach (var line in backend.Services.Implementations.Jamin.JaminLayoutSync.Apply(
                              db, backend.Services.Implementations.Jamin.JaminLayoutSync.LoadFiles(layoutDir)))
-                    Console.WriteLine($"[Jamin Layouts] {line}");
+                    startupLogger.LogInformation("[Jamin Layouts] {Line}", line);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[Jamin Layouts Warning] {ex.Message} -> {ex.InnerException?.Message}");
+                startupLogger.LogError(ex, "[Jamin Layouts] Layout sync failed");
             }
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[Jamin Schema Sync Warning] {ex.Message}");
+            startupLogger.LogError(ex, "[Jamin Bazaar] Schema sync failed");
         }
 
         // Patch: ensure tenants have EnabledFeatures populated
@@ -1270,42 +1251,10 @@ using (var scope = app.Services.CreateScope())
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[Tenant Feature Patch Warning] {ex.Message}");
+            startupLogger.LogError(ex, "[Startup] Tenant feature patch failed");
         }
 
-        // Patch: remove sales_manager role and migrate any users with sales_manager to sales_executive
-        try
-        {
-            var salesManagerRole = db.Roles.FirstOrDefault(r => r.Code == "sales_manager" || r.Id == 5);
-            var salesExecutiveRole = db.Roles.FirstOrDefault(r => r.Code == "sales_executive" || r.Id == 3);
-
-            if (salesExecutiveRole != null)
-            {
-                var managerUsers = db.Users.Where(u => u.RoleId == 5 || (salesManagerRole != null && u.RoleId == salesManagerRole.Id)).ToList();
-                if (managerUsers.Any())
-                {
-                    foreach (var u in managerUsers)
-                    {
-                        u.RoleId = salesExecutiveRole.Id;
-                        Console.WriteLine($"[Role Migration] Migrated user '{u.Email}' (ID: {u.Id}) from sales_manager to sales_executive.");
-                    }
-                    db.SaveChanges();
-                }
-
-                if (salesManagerRole != null)
-                {
-                    db.Roles.Remove(salesManagerRole);
-                    db.SaveChanges();
-                    Console.WriteLine("[Role Migration] Removed obsolete 'sales_manager' role from database.");
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[Role Migration Warning] {ex.Message}");
-        }
-
-        // Patch: ensure roles have Permissions populated
+        // Patch: ensure roles have Permissions populated (only fills roles with NO permissions; never overwrites)
         try
         {
             var allRoles = db.Roles.ToList();
@@ -1352,86 +1301,12 @@ using (var scope = app.Services.CreateScope())
                         };
                     rolePatched = true;
                 }
-                else if (role.Code == "irm" && role.Permissions != null)
-                {
-                    if (!role.Permissions.Contains("documents.manage"))
-                    {
-                        role.Permissions.Add("documents.manage");
-                        rolePatched = true;
-                    }
-                    if (!role.Permissions.Contains("documents.view"))
-                    {
-                        role.Permissions.Add("documents.view");
-                        rolePatched = true;
-                    }
-                }
             }
             if (rolePatched) db.SaveChanges();
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[Role Permissions Patch Warning] {ex.Message}");
-        }
-
-        // Startup deduplication & cleanup for followups table
-        try
-        {
-            // 1. Remove all old superseded placeholder rows created by superseded loops
-            var supersededFollowups = db.Followups.Where(f => f.Notes != null && f.Notes.Contains("Superseded by follow-up scheduled for")).ToList();
-            if (supersededFollowups.Any())
-            {
-                db.Followups.RemoveRange(supersededFollowups);
-                db.SaveChanges();
-                Console.WriteLine($"[Followup Cleanup] Removed {supersededFollowups.Count} superseded placeholder follow-up rows.");
-            }
-
-            // 2. Deduplicate pending followups per company & contact/phone
-            var allPendingFollowups = db.Followups.Where(f => f.Status == backend.Models.Enums.FollowupStatus.Pending).ToList();
-            var groupedPending = allPendingFollowups
-                .GroupBy(f => new
-                {
-                    f.CompanyId,
-                    Key = !string.IsNullOrWhiteSpace(f.ContactId) && f.ContactId != "contact-new" ? f.ContactId.Trim() : (f.ContactPhone != null && f.ContactPhone.Length >= 10 ? f.ContactPhone[^10..] : (f.ContactPhone ?? string.Empty))
-                })
-                .Where(g => !string.IsNullOrEmpty(g.Key.Key) && g.Count() > 1);
-
-            bool dupsCleaned = false;
-            foreach (var group in groupedPending)
-            {
-                var sorted = group.OrderByDescending(f => f.UpdatedAt ?? f.CreatedAt).ThenByDescending(f => f.Id).ToList();
-                var toRemove = sorted.Skip(1).ToList();
-                db.Followups.RemoveRange(toRemove);
-                dupsCleaned = true;
-            }
-            if (dupsCleaned)
-            {
-                db.SaveChanges();
-                Console.WriteLine("[Followup Cleanup] Deduplicated multiple pending follow-up records.");
-            }
-
-            // 3. For any lead that is currently in 'Callback' or 'No Response' or 'New' or 'Contacted',
-            // remove any followup record mistakenly created for it so the lead stays strictly in My Leads.
-            var myLeadsStatuses = new[] { "Callback", "No Response", "New", "Contacted" };
-            var activeMyLeads = db.Leads.Where(l => myLeadsStatuses.Contains(l.Status)).ToList();
-            var activeMyLeadPhones = activeMyLeads.Select(l => l.Phone?.Length >= 10 ? l.Phone[^10..] : l.Phone ?? "").Where(p => !string.IsNullOrEmpty(p)).ToHashSet();
-            var activeMyLeadIds = activeMyLeads.Select(l => l.Id.ToString()).ToHashSet();
-
-            var strayFollowups = db.Followups
-                .Where(f =>
-                    (f.ContactId != null && activeMyLeadIds.Contains(f.ContactId)) ||
-                    (f.ContactPhone != null && activeMyLeadPhones.Contains(f.ContactPhone.Length >= 10 ? f.ContactPhone.Substring(f.ContactPhone.Length - 10) : f.ContactPhone)))
-                .ToList();
-
-            if (strayFollowups.Any())
-            {
-                db.Followups.RemoveRange(strayFollowups);
-                db.SaveChanges();
-                Console.WriteLine($"[Followup Cleanup] Removed {strayFollowups.Count} stray follow-up records for leads that belong in My Leads.");
-            }
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[Followup Cleanup Warning] {ex.Message}");
+            startupLogger.LogError(ex, "[Startup] Role permissions patch failed");
         }
 
         try
@@ -1526,7 +1401,7 @@ using (var scope = app.Services.CreateScope())
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[Database IRM/GHL Schema Sync Warning] {ex.Message}");
+            startupLogger.LogError(ex, "[Database] IRM/GHL schema sync failed");
         }
 
         if (!ensureCreatedForDevelopment)
@@ -1536,66 +1411,69 @@ using (var scope = app.Services.CreateScope())
                 var pendingMigrations = db.Database.GetPendingMigrations().ToList();
                 if (pendingMigrations.Any())
                 {
-                    Console.ForegroundColor = ConsoleColor.Yellow;
-                    Console.WriteLine("================================================================================");
-                    Console.WriteLine($"[WARNING] There are {pendingMigrations.Count} pending EF Core migration(s) not yet applied to the database:");
-                    foreach (var m in pendingMigrations)
-                    {
-                        Console.WriteLine($"  - {m}");
-                    }
-                    Console.WriteLine("Run 'dotnet ef database update' in backend/ to apply pending migrations.");
-                    Console.WriteLine("================================================================================");
-                    Console.ResetColor();
+                    startupLogger.LogWarning(
+                        "[Database] {Count} pending EF Core migration(s) not yet applied: {Migrations}. Run 'dotnet ef database update' in backend/.",
+                        pendingMigrations.Count, string.Join(", ", pendingMigrations));
                 }
                 else
                 {
-                    Console.WriteLine("[Database] All EF Core migrations are up to date.");
+                    startupLogger.LogInformation("[Database] All EF Core migrations are up to date.");
                 }
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[Database Migration Check Warning] {ex.Message}");
+                startupLogger.LogError(ex, "[Database] Migration check failed");
             }
-        }
-
-        try
-        {
-            var superAdmin = db.Users.FirstOrDefault(u => u.Id == 1 || u.Email == "yanosh@ghlindiaventures.com");
-            if (superAdmin != null && string.IsNullOrWhiteSpace(superAdmin.PasswordHash))
-            {
-                superAdmin.PasswordHash = backend.Helpers.PasswordHasher.HashPassword("Password@123");
-                superAdmin.IsProtected = true;
-                db.SaveChanges();
-                Console.WriteLine("[Security Init] Initialized empty Super Admin password hash.");
-            }
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[Security Init Warning] {ex.Message}");
         }
     }
 }
 
-app.UseForwardedHeaders(new ForwardedHeadersOptions
+// Forwarded headers: loopback proxies (e.g. nginx on the same host) are trusted by default; additional
+// proxy IPs can be configured via ForwardedHeaders:KnownProxies.
+var forwardedHeadersOptions = new ForwardedHeadersOptions
 {
-    ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor 
-                     | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto 
+    ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor
+                     | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto
                      | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedHost
-});
+};
+foreach (var proxy in app.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? Array.Empty<string>())
+{
+    if (IPAddress.TryParse(proxy?.Trim(), out var proxyIp))
+    {
+        forwardedHeadersOptions.KnownProxies.Add(proxyIp);
+    }
+    else if (!string.IsNullOrWhiteSpace(proxy))
+    {
+        app.Logger.LogWarning("Ignoring invalid ForwardedHeaders:KnownProxies entry '{Proxy}'", proxy);
+    }
+}
+app.UseForwardedHeaders(forwardedHeadersOptions);
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+    if (app.Configuration.GetValue("Security:UseHttpsRedirection", true))
+    {
+        app.UseHttpsRedirection();
+    }
+}
+
+app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseResponseCompression();
 
 // Global Exception Handling Middleware
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 
-// Configure Swagger
-app.UseSwagger();
-app.UseSwaggerUI(c =>
-{
-    c.SwaggerEndpoint("/swagger/v1/swagger.json", "NexusSales API v1");
-    c.RoutePrefix = "swagger";
-});
-
 if (app.Environment.IsDevelopment())
 {
+    // Swagger is only exposed in Development.
+    app.UseSwagger();
+    app.UseSwaggerUI(c =>
+    {
+        c.SwaggerEndpoint("/swagger/v1/swagger.json", "GHL AURA API v1");
+        c.RoutePrefix = "swagger";
+    });
+
     // Automatically open Swagger in default browser on startup
     app.Lifetime.ApplicationStarted.Register(() =>
     {
@@ -1631,6 +1509,10 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseAuthentication();
+// Forced password change / MFA enrolment are enforced server-side, not just flagged to the client.
+app.UseMiddleware<AccountGateMiddleware>();
+// After authentication so the "ai" policy can partition by user id; before endpoints execute.
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();

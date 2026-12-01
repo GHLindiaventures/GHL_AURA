@@ -29,6 +29,60 @@ namespace backend.Controllers
             _env = env;
         }
 
+        private bool IsSuperAdmin()
+        {
+            var userRole = User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role") ?? "";
+            return userRole.Equals("super_admin", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private int? GetCallerCompanyId()
+        {
+            var claim = User.FindFirst("company_id")?.Value ?? User.FindFirst("companyId")?.Value;
+            return int.TryParse(claim, out var id) ? id : null;
+        }
+
+        /// <summary>
+        /// Company aliases the caller may act on. Only super_admin may target another company via the
+        /// client-supplied entityId; everyone else is pinned to the company in their token.
+        /// Returns null when a non-super-admin caller has no company.
+        /// </summary>
+        private List<string>? GetAuthorizedCompanyAliases(string? requestedEntityId)
+        {
+            if (IsSuperAdmin()) return GetCompanyAliases(requestedEntityId);
+            var companyId = GetCallerCompanyId();
+            return companyId.HasValue ? GetCompanyAliases(companyId.Value.ToString()) : null;
+        }
+
+        /// <summary>
+        /// Verifies that a non-company entity (lead, customer, booking, ...) belongs to the caller's company.
+        /// Super admins may access any entity. Unknown entity types are denied for everyone else.
+        /// </summary>
+        private async Task<bool> EntityBelongsToCallerAsync(string? entityType, string? entityId, bool forWrite)
+        {
+            if (IsSuperAdmin()) return true;
+            var type = (entityType ?? "").Trim().ToLowerInvariant();
+
+            // Platform documents are published by super admins; company users may read them only.
+            if (type == "platform") return !forWrite;
+
+            var companyId = GetCallerCompanyId();
+            if (!companyId.HasValue || !int.TryParse(entityId, out var id)) return false;
+            var cid = companyId.Value;
+
+            return type switch
+            {
+                "lead" => await _context.Leads.AnyAsync(x => x.Id == id && x.CompanyId == cid),
+                "customer" => await _context.Customers.AnyAsync(x => x.Id == id && x.CompanyId == cid),
+                "investor" => await _context.Investors.AnyAsync(x => x.Id == id && x.CompanyId == cid),
+                "consultation" => await _context.Consultations.AnyAsync(x => x.Id == id && x.CompanyId == cid),
+                "booking" or "jamin_booking" => await _context.JaminBookings.AnyAsync(x => x.Id == id && x.CompanyId == cid),
+                "jamin_plot" => await _context.JaminPlots.AnyAsync(x => x.Id == id && x.CompanyId == cid),
+                "jamin_project" => await _context.JaminProjects.AnyAsync(x => x.Id == id && x.CompanyId == cid),
+                "deal" or "ghl_deal" => await _context.GhlDeals.AnyAsync(x => x.Id == id && x.CompanyId == cid),
+                _ => false
+            };
+        }
+
         private List<string> GetCompanyAliases(string? entityId)
         {
             var userCompanyId = User.FindFirst("company_id")?.Value 
@@ -94,7 +148,11 @@ namespace backend.Controllers
                                          || userRole.Equals("super_admin", StringComparison.OrdinalIgnoreCase)
                                          || userRole.Equals("admin", StringComparison.OrdinalIgnoreCase);
 
-                var aliases = GetCompanyAliases(entityId);
+                var aliases = GetAuthorizedCompanyAliases(entityId);
+                if (aliases == null)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Access denied." });
+                }
                 query = query.Where(d => 
                     (d.EntityType.ToLower() == "company" && aliases.Contains(d.EntityId.ToLower())) ||
                     (d.IsPlatformShared && (d.EntityId.ToLower() == "all" || aliases.Contains(d.EntityId.ToLower())))
@@ -107,6 +165,10 @@ namespace backend.Controllers
             }
             else
             {
+                if (!await EntityBelongsToCallerAsync(entityType, entityId, forWrite: false))
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Access denied." });
+                }
                 query = query.Where(d => d.EntityType == entityType && d.EntityId == (entityId ?? ""));
             }
 
@@ -167,9 +229,20 @@ namespace backend.Controllers
             var entityIdNormalized = dto.EntityId ?? "0";
             if (string.Equals(entityTypeNormalized, "company", StringComparison.OrdinalIgnoreCase))
             {
-                var aliases = GetCompanyAliases(entityIdNormalized);
+                var aliases = GetAuthorizedCompanyAliases(entityIdNormalized);
+                if (aliases == null)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Access denied." });
+                }
                 entityIdNormalized = aliases[0]; // Store normalized e.g. "1" or "2"
             }
+            else if (!await EntityBelongsToCallerAsync(entityTypeNormalized, entityIdNormalized, forWrite: true))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Access denied: the target record does not belong to your company." });
+            }
+
+            // Only super admins may publish platform-shared documents.
+            var isPlatformShared = IsSuperAdmin() && (dto.IsPlatformShared ?? false);
 
             if (dto.File != null && dto.File.Length > 0)
             {
@@ -215,7 +288,7 @@ namespace backend.Controllers
                 UploadedAt = DateTime.UtcNow,
                 FileUrl = fileUrl,
                 TargetAudience = !string.IsNullOrWhiteSpace(dto.TargetAudience) ? dto.TargetAudience : "all_users",
-                IsPlatformShared = dto.IsPlatformShared ?? false,
+                IsPlatformShared = isPlatformShared,
                 Description = dto.Description
             };
 
@@ -278,9 +351,15 @@ namespace backend.Controllers
                     return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Access denied: Platform-shared documents cannot be deleted by company users." });
                 }
 
-                var userCompanyAliases = GetCompanyAliases(null);
-                if (string.Equals(doc.EntityType, "company", StringComparison.OrdinalIgnoreCase) &&
-                    !userCompanyAliases.Contains(doc.EntityId.ToLowerInvariant()))
+                if (string.Equals(doc.EntityType, "company", StringComparison.OrdinalIgnoreCase))
+                {
+                    var userCompanyAliases = GetAuthorizedCompanyAliases(null);
+                    if (userCompanyAliases == null || !userCompanyAliases.Contains(doc.EntityId.ToLowerInvariant()))
+                    {
+                        return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Access denied: You cannot delete documents from another company." });
+                    }
+                }
+                else if (!await EntityBelongsToCallerAsync(doc.EntityType, doc.EntityId, forWrite: true))
                 {
                     return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Access denied: You cannot delete documents from another company." });
                 }
