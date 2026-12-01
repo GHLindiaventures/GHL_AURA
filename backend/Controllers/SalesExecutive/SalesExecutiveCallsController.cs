@@ -545,6 +545,15 @@ public class SalesExecutiveCallsController : ControllerBase
             if (lead != null)
             {
                 leadStatusBeforeUpdate = lead.Status;
+
+                // A call placed by typing a number is logged as "Direct Outbound Call". When that number belongs to a
+                // lead, show the lead's name in the call history instead of the generic label.
+                var currentName = call.ContactName?.Trim() ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(lead.Name) &&
+                    (currentName.Length == 0 || currentName.Equals("Direct Outbound Call", StringComparison.OrdinalIgnoreCase)))
+                {
+                    call.ContactName = lead.Name;
+                }
                 var dispo = dto.Disposition?.Trim() ?? string.Empty;
                 if (string.Equals(dispo, "Follow-up Required", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(dispo, "Follow Up Required", StringComparison.OrdinalIgnoreCase))
