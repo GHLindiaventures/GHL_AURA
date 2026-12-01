@@ -35,7 +35,7 @@ class SignalRService {
 
     try {
       this.connection = new HubConnectionBuilder()
-        .withUrl('/hubs/platform', {
+        .withUrl(import.meta.env.VITE_HUB_URL || '/hubs/platform', {
           accessTokenFactory: () => getAuthToken() || '',
         })
         .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
