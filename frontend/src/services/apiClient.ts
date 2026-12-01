@@ -39,6 +39,8 @@ export function isUnauthorizedError(err: unknown): err is UnauthorizedError {
 
 const DEFAULT_TIMEOUT_MS = 25000;
 const UPLOAD_TIMEOUT_MS = 120000;
+// Sign-in can be the first request after a hosting cold start (a sleeping free instance needs 30-60s to wake).
+const COLD_START_TIMEOUT_MS = 75000;
 
 class ApiClient {
   getBaseUrl(): string {
@@ -185,11 +187,12 @@ class ApiClient {
   }
 
   async post<T>(endpoint: string, body?: any): Promise<T> {
+    const timeoutMs = endpoint.startsWith('/auth/') ? COLD_START_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
     const res = await this.safeFetch(`${API_BASE_URL}${endpoint}`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: body ? JSON.stringify(body) : undefined,
-    });
+    }, timeoutMs);
     return this.handleResponse<T>(res);
   }
 
