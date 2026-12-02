@@ -45,6 +45,9 @@ export async function loadAgentDirectory(
       const agents: AssignableAgent[] = res.data
         // 1.1: Exclude on-leave and covered (disabled) agents from all assignment flows
         .filter((u: any) => !u.disabled && !u.onLeave)
+        // An IRM list must contain IRMs only. A server that does not know the role filter yet (older build) answers
+        // with sales executives and no roleCode, which must never be shown as IRMs.
+        .filter((u: any) => role !== 'irm' || u.roleCode === 'irm')
         .map((u: any) => ({
           id: String(u.userId || u.id),
           name: u.name,

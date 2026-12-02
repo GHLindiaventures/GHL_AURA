@@ -204,14 +204,16 @@ public class LeadService : ILeadService
             {
                 var pDigits = NormalizePhone(l.Phone);
                 var emailNorm = NormalizeEmail(l.Email);
-                var nameNorm = (l.Name ?? string.Empty).Trim().ToLowerInvariant();
+
+                // A lead only follows a KYC / investor / deal that is the SAME PERSON: same phone or same e-mail.
+                // Matching on the name alone moved brand-new leads to "KYC In Progress" just because an unrelated
+                // investor happened to have the same name.
 
                 // 1. Match KYC
                 var matchKyc = kycs.FirstOrDefault(k =>
                 {
                     if (pDigits != null && NormalizePhone(k.Phone) == pDigits) return true;
                     if (emailNorm != null && NormalizeEmail(k.Email) == emailNorm) return true;
-                    if (!string.IsNullOrWhiteSpace(nameNorm) && (k.InvestorName ?? string.Empty).Trim().ToLowerInvariant() == nameNorm) return true;
                     return false;
                 });
 
@@ -220,17 +222,13 @@ public class LeadService : ILeadService
                 {
                     if (pDigits != null && NormalizePhone(i.Phone) == pDigits) return true;
                     if (emailNorm != null && NormalizeEmail(i.Email) == emailNorm) return true;
-                    if (!string.IsNullOrWhiteSpace(nameNorm) && (i.Name ?? string.Empty).Trim().ToLowerInvariant() == nameNorm) return true;
                     return false;
                 });
 
-                // 3. Match Deal
-                var matchDeal = deals.FirstOrDefault(d =>
-                {
-                    if (d.CustomerId.HasValue && d.CustomerId.Value == l.Id) return true;
-                    if (!string.IsNullOrWhiteSpace(nameNorm) && (d.CustomerName ?? string.Empty).Trim().ToLowerInvariant() == nameNorm) return true;
-                    return false;
-                });
+                // 3. Match Deal: through the KYC of this same person (a deal's customer id is a Customer id, not a lead id)
+                var matchDeal = matchKyc == null
+                    ? null
+                    : deals.FirstOrDefault(d => d.KycId.HasValue && d.KycId.Value == matchKyc.Id);
 
                 string? targetStatus = null;
 

@@ -2,6 +2,9 @@
    Uses the app's colour tokens so light and dark themes both stay readable. */
 
 .ldc-card {
+  /* The drawer body is a scrolling flex column. A card with overflow:hidden is allowed to shrink below its content in
+     that layout, which cut the sections off. Never shrink: the drawer scrolls instead. */
+  flex: 0 0 auto;
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--border-base);
