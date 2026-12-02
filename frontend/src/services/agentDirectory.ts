@@ -28,13 +28,19 @@ export interface AgentDirectory {
 
 const NON_AGENT_ROLE = /admin|manager|irm|relationship/i;
 
-/** Loads real sales-executive users from the backend (no mock fallback). */
-export async function loadAgentDirectory(companyId?: string, currentUserId?: string): Promise<AgentDirectory> {
+export type AssignableRole = 'sales_executive' | 'irm';
+
+/** Loads real sales-executive (default) or IRM users from the backend (no mock fallback). */
+export async function loadAgentDirectory(
+  companyId?: string,
+  currentUserId?: string,
+  role: AssignableRole = 'sales_executive',
+): Promise<AgentDirectory> {
   const adminIds = new Set<string>();
   if (currentUserId) adminIds.add(String(currentUserId));
 
   try {
-    const res = await apiClient.get<any>('/ghl/agents');
+    const res = await apiClient.get<any>('/ghl/agents', role === 'irm' ? { role: 'irm' } : undefined);
     if (res.success && res.data) {
       const agents: AssignableAgent[] = res.data
         // 1.1: Exclude on-leave and covered (disabled) agents from all assignment flows
@@ -52,6 +58,9 @@ export async function loadAgentDirectory(companyId?: string, currentUserId?: str
   } catch (err) {
     console.warn('[agentDirectory] Could not load agents from API:', err);
   }
+
+  // The browser cache only knows sales executives, so it is not a fallback for IRMs.
+  if (role === 'irm') return { agents: [], adminIds, fromApi: true };
 
   try {
     const realAgents = storageService.getAgents(companyId).map((a: any) => ({

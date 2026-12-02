@@ -519,8 +519,14 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
   });
   const [toast, setToast] = useState<string | null>(null);
 
-  // Real sales agents (from DB) + admin ids. A lead still owned by an admin = UNASSIGNED.
-  const [agents, setAgents] = useState<AssignableAgent[]>([]);
+  // Real sales agents and IRMs (from DB) + admin ids. A lead still owned by an admin = UNASSIGNED.
+  const [salesAgents, setSalesAgents] = useState<AssignableAgent[]>([]);
+  const [irmAgents, setIrmAgents] = useState<AssignableAgent[]>([]);
+  // Who the admin is handing leads to. Starts on sales agents, switches to IRMs on its own when there are no sales agents.
+  const [assignTarget, setAssignTarget] = useState<'sales' | 'irm'>('sales');
+  const [assignTargetTouched, setAssignTargetTouched] = useState(false);
+  const agents = assignTarget === 'irm' ? irmAgents : salesAgents;
+  const assignTargetLabel = assignTarget === 'irm' ? 'IRM' : 'Agent';
   const [agentsFromApi, setAgentsFromApi] = useState(true);
   const [adminIds, setAdminIds] = useState<Set<string>>(
     new Set(user?.id ? [String(user.id)] : [])
@@ -531,14 +537,37 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
     let cancelled = false;
     loadAgentDirectory(tenant?.id, user?.id).then(dir => {
       if (cancelled) return;
-      setAgents(dir.agents);
+      setSalesAgents(dir.agents);
       setAdminIds(dir.adminIds);
       setAgentsFromApi(dir.fromApi);
     }).catch(err => {
       console.warn('[LeadsPage] Failed to load agent directory:', err);
     });
+    // Jamin has no IRM team.
+    if (tenant?.slug !== 'jamin') {
+      loadAgentDirectory(tenant?.id, user?.id, 'irm').then(dir => {
+        if (!cancelled) setIrmAgents(dir.agents);
+      }).catch(err => {
+        console.warn('[LeadsPage] Failed to load IRM directory:', err);
+      });
+    }
     return () => { cancelled = true; };
-  }, [tenant?.id, user?.id, isLeadScopedUser]);
+  }, [tenant?.id, tenant?.slug, user?.id, isLeadScopedUser]);
+
+  // No sales agents but there are IRMs: hand leads to IRMs by default (until the admin picks one explicitly).
+  useEffect(() => {
+    if (!assignTargetTouched && salesAgents.length === 0 && irmAgents.length > 0) setAssignTarget('irm');
+  }, [assignTargetTouched, salesAgents.length, irmAgents.length]);
+
+  const switchAssignTarget = (target: 'sales' | 'irm') => {
+    setAssignTargetTouched(true);
+    if (target === assignTarget) return;
+    setAssignTarget(target);
+    setSelectedLeadIds(new Set());
+    setAssignSelectedAgent(null);
+    setAssignStep('pick-agent');
+    setAiDistribution({});
+  };
 
   // Form state
   const [formData, setFormData] = useState<Partial<Lead>>({});
@@ -880,7 +909,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
 
   const handleOpenAiSuggestion = () => {
     if (agents.length === 0) {
-      showToast('No sales agents available to assign to.');
+      showToast(assignTarget === 'irm' ? 'No IRMs available to assign to.' : 'No sales agents available to assign to.');
       return;
     }
     const pool = filteredLeads;
@@ -2002,6 +2031,23 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                     onClick={() => { setAssignMode('auto'); setSelectedLeadIds(new Set()); }}
                   >Auto</button>
                 </div>
+                {isGhlAdmin && (
+                  <>
+                    <span className="assign-toggle-label" style={{ marginLeft: 8 }}>To:</span>
+                    <div className="assign-toggle-group">
+                      <button
+                        className={`assign-toggle-btn${assignTarget === 'sales' ? ' active' : ''}`}
+                        onClick={() => switchAssignTarget('sales')}
+                        title={`${salesAgents.length} sales agent${salesAgents.length === 1 ? '' : 's'} available`}
+                      >Sales agents ({salesAgents.length})</button>
+                      <button
+                        className={`assign-toggle-btn${assignTarget === 'irm' ? ' active' : ''}`}
+                        onClick={() => switchAssignTarget('irm')}
+                        title={`${irmAgents.length} IRM${irmAgents.length === 1 ? '' : 's'} available`}
+                      >IRMs ({irmAgents.length})</button>
+                    </div>
+                  </>
+                )}
                 {assignMode === 'auto' && (
                   <div className="assign-auto-bar">
                     <button className="btn btn-primary btn-sm" onClick={handleOpenAiSuggestion}>
@@ -2744,13 +2790,13 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
         <div className="assign-modal-overlay" onClick={() => setIsAssignModalOpen(false)}>
           <div className="assign-modal" onClick={e => e.stopPropagation()}>
             <div className="assign-modal-header">
-              <h3 className="assign-modal-title">Assign Leads to Agent</h3>
+              <h3 className="assign-modal-title">Assign Leads to {assignTargetLabel}</h3>
               <button className="assign-modal-close" onClick={() => setIsAssignModalOpen(false)}>✕</button>
             </div>
 
             {assignStep === 'pick-agent' ? (
               <>
-                <p className="assign-modal-sub">Select an agent to assign the {selectedLeadIds.size} selected lead{selectedLeadIds.size !== 1 ? 's' : ''} to:</p>
+                <p className="assign-modal-sub">Select {assignTarget === 'irm' ? 'an IRM' : 'an agent'} to assign the {selectedLeadIds.size} selected lead{selectedLeadIds.size !== 1 ? 's' : ''} to:</p>
                 <div className="assign-agent-list">
                   {agents.map(agent => (
                     <label key={agent.id} className={`assign-agent-row${assignSelectedAgent?.id === agent.id ? ' selected' : ''}`}>
@@ -2780,7 +2826,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
             ) : (
               <>
                 <div className="assign-confirm-box">
-                  <div className="assign-confirm-label">Are you confirming this agent:</div>
+                  <div className="assign-confirm-label">Are you confirming this {assignTarget === 'irm' ? 'IRM' : 'agent'}:</div>
                   <div className="assign-confirm-agent">---- {assignSelectedAgent?.name} ----</div>
                   <div className="assign-confirm-detail">
                     {selectedLeadIds.size} lead{selectedLeadIds.size !== 1 ? 's' : ''} will be assigned and removed from the pool.
@@ -2810,7 +2856,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                   </span>
                 </div>
                 <div className="ai-dist-title-sub">
-                  {Object.values(aiDistribution).flat().length} leads distributed across {agents.length} sales agents
+                  {Object.values(aiDistribution).flat().length} leads distributed across {agents.length} {assignTarget === 'irm' ? 'IRMs' : 'sales agents'}
                 </div>
               </div>
 
@@ -2828,7 +2874,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                     type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={handleAiResetRoundRobin}
-                    title="Rebalance leads equally among all sales agents"
+                    title={`Rebalance leads equally among all ${assignTarget === 'irm' ? 'IRMs' : 'sales agents'}`}
                   >
                     ↺ Rebalance
                   </button>

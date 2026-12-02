@@ -64,6 +64,12 @@ public class GhlLeadAssignmentController : ControllerBase
         return _currentUserService.UserId ?? 0;
     }
 
+    /// <summary>Roles an admin can hand leads to. Sales executives stay the default; IRMs can now be assigned directly too.</summary>
+    private static string NormalizeAssignableRole(string? role) =>
+        string.Equals(role?.Trim(), "irm", StringComparison.OrdinalIgnoreCase) ? "irm" : "sales_executive";
+
+    private static string RoleLabel(string? roleCode) => roleCode == "irm" ? "IRM" : "Sales Executive";
+
     private async Task<List<backend.Models.Entities.LeaveRequest>> GetApprovedLeavesAsync(int companyId, DateOnly date, CancellationToken ct = default)
     {
         return await _context.LeaveRequests
@@ -79,8 +85,9 @@ public class GhlLeadAssignmentController : ControllerBase
     }
 
     [HttpGet("agents")]
-    public async Task<IActionResult> GetAgents(CancellationToken ct)
+    public async Task<IActionResult> GetAgents([FromQuery] string? role, CancellationToken ct)
     {
+        var roleCode = NormalizeAssignableRole(role);
         var companyId = GetCompanyId();
         var today = await _clock.GetCompanyTodayAsync(companyId, ct);
 
@@ -93,7 +100,7 @@ public class GhlLeadAssignmentController : ControllerBase
 
         var agents = await _context.Users
             .Include(u => u.Role)
-            .Where(u => u.CompanyId == companyId && u.Role!.Code == "sales_executive" && u.Status == backend.Models.Enums.UserStatus.Active)
+            .Where(u => u.CompanyId == companyId && u.Role!.Code == roleCode && u.Status == backend.Models.Enums.UserStatus.Active)
             .OrderBy(u => u.Name)
             .ToListAsync(ct);
 
@@ -114,6 +121,7 @@ public class GhlLeadAssignmentController : ControllerBase
                 id = u.Id,
                 name = u.Name,
                 email = u.Email,
+                roleCode,
                 onLeave,
                 leaveUntil = leave?.EndDate,
                 isCovered,
@@ -190,11 +198,14 @@ public class GhlLeadAssignmentController : ControllerBase
     public class AutoAssignDto
     {
         public List<int>? LeadIds { get; set; }
+        /// <summary>"sales_executive" (default) or "irm".</summary>
+        public string? Role { get; set; }
     }
 
     [HttpPost("leads/auto-assign")]
     public async Task<IActionResult> AutoAssignLeads([FromBody] AutoAssignDto dto, CancellationToken ct)
     {
+        var targetRole = NormalizeAssignableRole(dto.Role);
         var companyId = GetCompanyId();
         var callerId = GetCurrentUserId();
         var today = await _clock.GetCompanyTodayAsync(companyId, ct);
@@ -210,13 +221,13 @@ public class GhlLeadAssignmentController : ControllerBase
 
         var agents = await _context.Users
             .Include(u => u.Role)
-            .Where(u => u.CompanyId == companyId && u.Role!.Code == "sales_executive" && u.Status == backend.Models.Enums.UserStatus.Active && !unavailableUsers.Contains(u.Id))
+            .Where(u => u.CompanyId == companyId && u.Role!.Code == targetRole && u.Status == backend.Models.Enums.UserStatus.Active && !unavailableUsers.Contains(u.Id))
             .OrderBy(u => u.Id)
             .Select(u => u.Id)
             .ToListAsync(ct);
 
         if (!agents.Any())
-            return BadRequest(new { success = false, message = "No active, available sales agents found (all may be on leave or covered)." });
+            return BadRequest(new { success = false, message = $"No active, available {(targetRole == "irm" ? "IRMs" : "sales agents")} found (all may be on leave or covered)." });
 
         List<int> targetLeadIds;
         if (dto.LeadIds != null && dto.LeadIds.Any())
@@ -242,7 +253,7 @@ public class GhlLeadAssignmentController : ControllerBase
         // Let's store the rotation pointer in Tenant.Settings or just in memory for now. Wait, I will query the latest LeadAssignmentHistory to find the last assigned agent.
         
         var lastAssignment = await _context.LeadAssignmentHistories
-            .Where(h => h.Lead!.CompanyId == companyId && h.Method == "auto")
+            .Where(h => h.Lead!.CompanyId == companyId && h.Method == "auto" && h.ToAgent != null && h.ToAgent.Role != null && h.ToAgent.Role.Code == targetRole)
             .OrderByDescending(h => h.AssignedAt)
             .FirstOrDefaultAsync(ct);
 
@@ -315,7 +326,7 @@ public class GhlLeadAssignmentController : ControllerBase
                 EntityId = lead.Id.ToString(),
                 LeadId = lead.Id,
                 Module = "Leads",
-                Details = $"Auto-assigned lead '{lead.Name}' (ID: {lead.Id}) to Sales Executive {agent?.Name ?? $"Agent #{agentId}"} via round-robin distribution.",
+                Details = $"Auto-assigned lead '{lead.Name}' (ID: {lead.Id}) to {RoleLabel(targetRole)} {agent?.Name ?? $"Agent #{agentId}"} via round-robin distribution.",
                 Status = "success"
             });
 
@@ -364,7 +375,7 @@ public class GhlLeadAssignmentController : ControllerBase
 
         var agent = await _context.Users
             .Include(u => u.Role)
-            .FirstOrDefaultAsync(u => u.Id == agentId && u.CompanyId == companyId && u.Role!.Code == "sales_executive" && u.Status == backend.Models.Enums.UserStatus.Active, ct);
+            .FirstOrDefaultAsync(u => u.Id == agentId && u.CompanyId == companyId && (u.Role!.Code == "sales_executive" || u.Role!.Code == "irm") && u.Status == backend.Models.Enums.UserStatus.Active, ct);
 
         if (agent == null)
             return BadRequest(new { success = false, message = "Invalid agent." });
@@ -449,7 +460,7 @@ public class GhlLeadAssignmentController : ControllerBase
                 EntityId = lead.Id.ToString(),
                 LeadId = lead.Id,
                 Module = "Leads",
-                Details = $"{(isReassign ? "Reassigned" : "Assigned")} lead '{lead.Name}' (ID: {lead.Id}) to Sales Executive {agent.Name} by {callerName} ({method}).",
+                Details = $"{(isReassign ? "Reassigned" : "Assigned")} lead '{lead.Name}' (ID: {lead.Id}) to {RoleLabel(agent.Role?.Code)} {agent.Name} by {callerName} ({method}).",
                 Status = "success"
             });
 
