@@ -1173,10 +1173,6 @@ public class KycService : IKycService
                 {
                     if (l.Email.Trim().ToLowerInvariant() == cleanEmail) return true;
                 }
-                if (!string.IsNullOrWhiteSpace(cleanName) && !string.IsNullOrWhiteSpace(l.Name))
-                {
-                    if (l.Name.Trim().ToLowerInvariant() == cleanName) return true;
-                }
                 return false;
             });
 
@@ -1185,7 +1181,7 @@ public class KycService : IKycService
                 var hasActiveOpp = await _db.GhlDeals.AnyAsync(d =>
                     d.CompanyId == companyId &&
                     (d.Stage == "investment_opportunity" || d.Stage == "opportunity" || d.Stage == "term_sheet" || d.Stage == "committed") &&
-                    ((d.CustomerId != null && d.CustomerId == matchedLead.Id) || (d.CustomerName != null && d.CustomerName == matchedLead.Name)),
+                    ((d.CustomerId != null && d.CustomerId == matchedLead.Id) || (d.KycId != null && d.KycId == kycId)),
                     ct);
 
                 if (hasActiveOpp)

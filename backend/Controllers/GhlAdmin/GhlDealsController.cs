@@ -689,13 +689,25 @@ public class GhlDealsController : ControllerBase
         if (!kycAndAbove.Contains(stage)) return;
 
         var companyId = deal.CompanyId;
-        var custName = (deal.CustomerName ?? string.Empty).Trim().ToLower();
 
-        // Find matching lead
+        // Find the matching lead: same person = same phone / e-mail as this deal's KYC. A shared name is not enough
+        // (a brand-new lead called "dhina" was pushed to "KYC In Progress" because another "dhina" had a KYC).
+        string? kycPhone = null, kycEmail = null;
+        if (deal.KycId.HasValue)
+        {
+            var kycContact = await _db.InvestorKycs.AsNoTracking()
+                .Where(k => k.Id == deal.KycId.Value && k.CompanyId == companyId)
+                .Select(k => new { k.Phone, k.Email })
+                .FirstOrDefaultAsync(ct);
+            kycPhone = backend.Services.Implementations.LeadService.NormalizePhone(kycContact?.Phone);
+            kycEmail = backend.Services.Implementations.LeadService.NormalizeEmail(kycContact?.Email);
+        }
+
         var matchingLeads = await _db.Leads
             .Where(l => l.CompanyId == companyId &&
                 ((deal.CustomerId.HasValue && l.Id == deal.CustomerId.Value) ||
-                 (!string.IsNullOrWhiteSpace(custName) && l.Name.ToLower() == custName)))
+                 (kycPhone != null && l.NormalizedPhone == kycPhone) ||
+                 (kycEmail != null && l.NormalizedEmail == kycEmail)))
             .ToListAsync(ct);
 
         bool changesMade = false;
@@ -723,7 +735,6 @@ public class GhlDealsController : ControllerBase
             .Where(f => f.CompanyId == companyId && f.Status == FollowupStatus.Pending &&
                 ((f.ContactId != null && matchingLeadIds.Contains(f.ContactId)) ||
                  (deal.CustomerId.HasValue && f.ContactId == deal.CustomerId.Value.ToString()) ||
-                 (!string.IsNullOrWhiteSpace(custName) && f.ContactName.ToLower() == custName) ||
                  (f.ContactPhone != null && matchingPhones.Contains(f.ContactPhone))))
             .ToListAsync(ct);
 
