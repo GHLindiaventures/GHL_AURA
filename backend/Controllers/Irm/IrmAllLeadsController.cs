@@ -156,32 +156,27 @@ public class IrmAllLeadsController : ControllerBase
         {
             var phoneLast10 = GetLast10(l.Phone);
             var leadEmailLower = (l.Email ?? string.Empty).Trim().ToLower();
-            var leadNameLower = (l.Name ?? string.Empty).Trim().ToLower();
 
-            // Match customer: prefer phone and email before exact name
+            // Match customer: same phone or same e-mail
             var matchedCustomer = customers.FirstOrDefault(c =>
                 (!string.IsNullOrWhiteSpace(phoneLast10) && GetLast10(c.Phone) == phoneLast10) ||
-                (!string.IsNullOrWhiteSpace(leadEmailLower) && !string.IsNullOrWhiteSpace(c.Email) && c.Email.Trim().ToLower() == leadEmailLower) ||
-                (!string.IsNullOrWhiteSpace(leadNameLower) && c.Name.Trim().ToLower() == leadNameLower));
+                (!string.IsNullOrWhiteSpace(leadEmailLower) && !string.IsNullOrWhiteSpace(c.Email) && c.Email.Trim().ToLower() == leadEmailLower));
 
             // Match investor in portfolio
             var matchedInvestor = investors.FirstOrDefault(i =>
                 (!string.IsNullOrWhiteSpace(phoneLast10) && GetLast10(i.Phone) == phoneLast10) ||
-                (!string.IsNullOrWhiteSpace(leadEmailLower) && !string.IsNullOrWhiteSpace(i.Email) && i.Email.Trim().ToLower() == leadEmailLower) ||
-                (!string.IsNullOrWhiteSpace(leadNameLower) && i.Name.Trim().ToLower() == leadNameLower));
+                (!string.IsNullOrWhiteSpace(leadEmailLower) && !string.IsNullOrWhiteSpace(i.Email) && i.Email.Trim().ToLower() == leadEmailLower));
 
-            // 1. Check if Deal/Opportunity exists: prefer customerId first, then normalized phone/email, then exact name
+            // 1. Check if Deal/Opportunity exists: customer id, then normalized phone / e-mail
             var matchedDeal = deals.FirstOrDefault(d =>
                 (matchedCustomer != null && d.CustomerId == matchedCustomer.Id) ||
                 (!string.IsNullOrWhiteSpace(phoneLast10) && GetLast10(d.CustomerPhone) == phoneLast10) ||
-                (!string.IsNullOrWhiteSpace(leadEmailLower) && !string.IsNullOrWhiteSpace(d.CustomerEmail) && d.CustomerEmail.Trim().ToLower() == leadEmailLower) ||
-                (!string.IsNullOrWhiteSpace(leadNameLower) && d.CustomerName.Trim().ToLower() == leadNameLower));
+                (!string.IsNullOrWhiteSpace(leadEmailLower) && !string.IsNullOrWhiteSpace(d.CustomerEmail) && d.CustomerEmail.Trim().ToLower() == leadEmailLower));
 
-            // 2. Check if KYC exists: prefer phone and email before exact name
+            // 2. Check if KYC exists: same phone or same e-mail
             var matchedKyc = kycRecords.FirstOrDefault(k =>
                 (!string.IsNullOrWhiteSpace(phoneLast10) && GetLast10(k.Phone) == phoneLast10) ||
-                (!string.IsNullOrWhiteSpace(leadEmailLower) && !string.IsNullOrWhiteSpace(k.Email) && k.Email.Trim().ToLower() == leadEmailLower) ||
-                (!string.IsNullOrWhiteSpace(leadNameLower) && k.InvestorName.Trim().ToLower() == leadNameLower));
+                (!string.IsNullOrWhiteSpace(leadEmailLower) && !string.IsNullOrWhiteSpace(k.Email) && k.Email.Trim().ToLower() == leadEmailLower));
 
             // 3. Check if Pending Follow-up exists
             var matchedFollowup = pendingFollowups.FirstOrDefault(f =>
@@ -193,10 +188,9 @@ public class IrmAllLeadsController : ControllerBase
                 (r.LeadId.HasValue && r.LeadId.Value == l.Id) ||
                 (matchedCustomer != null && r.CustomerId.HasValue && r.CustomerId.Value == matchedCustomer.Id) ||
                 (matchedDeal != null && matchedDeal.CustomerId.HasValue && r.CustomerId.HasValue && r.CustomerId.Value == matchedDeal.CustomerId.Value) ||
-                (!string.IsNullOrWhiteSpace(phoneLast10) && GetLast10(r.ContactPhone) == phoneLast10) ||
-                (!string.IsNullOrWhiteSpace(leadNameLower) && !string.IsNullOrWhiteSpace(r.ContactName) && r.ContactName.Trim().ToLower() == leadNameLower));
+                (!string.IsNullOrWhiteSpace(phoneLast10) && GetLast10(r.ContactPhone) == phoneLast10));
 
-            var isOther = matchedOther != null || otherMatcher.IsInOther(l.Phone, matchedCustomer?.Id ?? matchedDeal?.CustomerId, l.Id, l.Name);
+            var isOther = matchedOther != null || otherMatcher.IsInOther(l.Phone, matchedCustomer?.Id ?? matchedDeal?.CustomerId, l.Id, null);
 
             string currentStage = "My Leads";
             string stageDetails = "Active assigned lead";

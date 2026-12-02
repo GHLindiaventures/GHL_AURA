@@ -361,7 +361,7 @@ public class LeadService : ILeadService
         if (otherMatcher.HasAnyOther)
         {
             entities = entities
-                .Where(l => !otherMatcher.IsInOther(l.Phone, null, l.Id, l.Name))
+                .Where(l => !otherMatcher.IsInOther(l.Phone, null, l.Id, null))
                 .ToList();
         }
 
