@@ -1,4 +1,5 @@
 import React from 'react';
+import { CollapsibleCard } from './CollapsibleCard';
 
 export interface LeadContactDetailsCardProps {
   phone: string;
@@ -13,27 +14,28 @@ export const LeadContactDetailsCard: React.FC<LeadContactDetailsCardProps> = ({
   location,
   callsCount,
 }) => (
-  <div className="card">
-    <h4 style={{ fontSize: 13, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 12, fontWeight: 700 }}>
-      Contact Details
-    </h4>
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+  <CollapsibleCard
+    title="Contact details"
+    storageKey="contact-card"
+    summary={[phone, email].filter(Boolean).join(' · ') || undefined}
+  >
+    <div className="ldc-grid">
       <div>
-        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Phone:</span>
-        <div style={{ fontSize: 14, fontWeight: 500 }}>{phone}</div>
+        <span className="lead-detail-label">Phone</span>
+        <div className="lead-detail-value">{phone || '—'}</div>
       </div>
       <div>
-        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Email:</span>
-        <div style={{ fontSize: 14, fontWeight: 500 }}>{email || '—'}</div>
+        <span className="lead-detail-label">Email</span>
+        <div className="lead-detail-value">{email || '—'}</div>
       </div>
       <div>
-        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Location:</span>
-        <div style={{ fontSize: 14, fontWeight: 500 }}>{location || '—'}</div>
+        <span className="lead-detail-label">Location</span>
+        <div className="lead-detail-value">{location || '—'}</div>
       </div>
       <div>
-        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Total Calls:</span>
-        <div style={{ fontSize: 14, fontWeight: 500 }}>{callsCount}</div>
+        <span className="lead-detail-label">Total calls</span>
+        <div className="lead-detail-value">{callsCount}</div>
       </div>
     </div>
-  </div>
+  </CollapsibleCard>
 );

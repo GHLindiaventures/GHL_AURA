@@ -51,6 +51,8 @@ import { SendMessageModal, type MessageContact } from '../../components/common/S
 import { isJaminAdminUser } from '../../utils/tenantRoles';
 import './FollowupsPage.css';
 import '../Leads/LeadsPage.css';
+import { CollapsibleCard, DrawerSectionControls } from '../../components/common/CollapsibleCard';
+import { LeadNotesTimeline } from '../../components/common/LeadNotesTimeline';
 
 export const getFollowupSortTimestamp = (f: Followup): number => {
   const schedStr = (f.scheduledAt || '').trim();
@@ -2442,17 +2444,17 @@ export const FollowupsPage: React.FC = () => {
               (drawerFollowup as any)?.investmentCapacity ||
               null;
 
-            const userMessage =
+            // What the customer wrote themselves (website / inquiry form).
+            const inquiryMessage =
               (matchingLead as any)?.message ||
               (matchingLead as any)?.userMessage ||
               matchingLead?.customFields?.message ||
               matchingLead?.customFields?.userMessage ||
               (matchingCustomer as any)?.message ||
               (matchingCustomer as any)?.userMessage ||
-              matchingLead?.notes ||
-              matchingCustomer?.notes ||
-              drawerFollowup.notes ||
               null;
+            // The agents' append-only notes log.
+            const notesLog = matchingLead?.notes || matchingCustomer?.notes || drawerFollowup.notes || null;
 
             const isExcludedCustomField = (key: string, label?: string) => {
               const k = (key || '').toLowerCase().replace(/[^a-z]/g, '');
@@ -2487,6 +2489,7 @@ export const FollowupsPage: React.FC = () => {
 
             return (
               <div className="followup-drawer-body">
+                <DrawerSectionControls />
                 {/* Prominent Admin Representative Attribution Card */}
                 {isAdmin && (
                   <div className="admin-detail-owner-banner">
@@ -2586,8 +2589,11 @@ export const FollowupsPage: React.FC = () => {
                 )}
 
                 {/* ── Contact & Profile Details ── */}
-                <div className="card lead-detail-card">
-                  <h4 className="lead-detail-title">Contact &amp; Profile Details</h4>
+                <CollapsibleCard
+                  title="Contact & profile details"
+                  storageKey="followup:contact"
+                  summary={[contactEmail, contactLocation].filter(v => v && v !== '—').join(' · ') || undefined}
+                >
                   <div className="lead-detail-grid">
                     <div>
                       <span className="lead-detail-label">Email:</span>
@@ -2608,25 +2614,26 @@ export const FollowupsPage: React.FC = () => {
                       </div>
                     </div>
                   </div>
-                </div>
+                </CollapsibleCard>
 
                 {/* ── Investment Capacity (not used by Jamin: plots, not investments) ── */}
                 {tenant?.slug !== 'jamin' && (
-                <div className="card lead-custom-card">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                    <h4 className="lead-custom-title" style={{ margin: 0 }}>Investment Details</h4>
-                    {isIrm && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm btn-icon"
-                        title={isEditingCapacity ? 'Cancel edit' : 'Edit Investment Capacity'}
-                        style={{ width: 28, height: 28 }}
-                        onClick={() => setIsEditingCapacity(prev => !prev)}
-                      >
-                        <Pencil size={13} />
-                      </button>
-                    )}
-                  </div>
+                <CollapsibleCard
+                  title="Investment details"
+                  storageKey="followup:investment"
+                  summary={(capacityValue || investmentCapacity) && (capacityValue || investmentCapacity) !== '—' ? String(capacityValue || investmentCapacity) : 'Not specified'}
+                  actions={isIrm ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm btn-icon"
+                      title={isEditingCapacity ? 'Cancel edit' : 'Edit Investment Capacity'}
+                      style={{ width: 28, height: 28 }}
+                      onClick={() => setIsEditingCapacity(prev => !prev)}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                  ) : undefined}
+                >
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div>
                       <label htmlFor="followup-drawer-capacity" className="lead-detail-label">Investment Capacity:</label>
@@ -2752,16 +2759,16 @@ export const FollowupsPage: React.FC = () => {
                       )}
                     </div>
                   </div>
-                </div>
+                </CollapsibleCard>
                 )}
 
                 {/* ── GHL India Ventures Custom Attributes (with Set by IRM Checkbox) ── */}
                 {!isExec && tenant?.slug !== 'jamin' && (
-                  <div className="card lead-custom-card">
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                      <h4 className="lead-custom-title" style={{ margin: 0 }}>
-                        {tenant?.name || 'GHL India Ventures'} Custom Attributes
-                      </h4>
+                  <CollapsibleCard
+                    title={`${tenant?.name || 'GHL India Ventures'} custom attributes`}
+                    storageKey="followup:custom"
+                    summary={isPrefConfirmed ? 'Confirmed by IRM' : 'Not set by IRM'}
+                    actions={(
                       <label htmlFor="followup-drawer-set-by-irm" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: isGhlAdmin ? 'default' : 'pointer', fontWeight: 600, color: 'var(--text-primary)' }}>
                         <input
                           id="followup-drawer-set-by-irm"
@@ -2774,7 +2781,8 @@ export const FollowupsPage: React.FC = () => {
                         />
                         <span>Set by IRM {isGhlAdmin && '(Read-only)'}</span>
                       </label>
-                    </div>
+                    )}
+                  >
 
                     {!isGhlAdmin && isEditingPref ? (
                       <div>
@@ -2910,20 +2918,11 @@ export const FollowupsPage: React.FC = () => {
                         ))}
                       </div>
                     )}
-                  </div>
+                  </CollapsibleCard>
                 )}
 
-                {/* ── Message from User ── */}
-                <div className="card lead-custom-card">
-                  <h4 className="lead-custom-title">Message from User</h4>
-                  <div className="lead-user-message-box">
-                    {userMessage ? (
-                      <div className="lead-user-message-text">{userMessage}</div>
-                    ) : (
-                      <div className="lead-user-message-empty">No message available</div>
-                    )}
-                  </div>
-                </div>
+                {/* ── Customer's message + Activity & notes ── */}
+                <LeadNotesTimeline inquiry={inquiryMessage} notes={notesLog} storageScope="followup" />
 
                 {/* ── Call Recordings, Logged Calls & Transcripts (Agent + IRM) ── */}
                 <LeadDetailDrawerContent

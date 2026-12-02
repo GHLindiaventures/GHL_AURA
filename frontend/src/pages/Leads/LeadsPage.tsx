@@ -52,6 +52,8 @@ import { LeadDetailDrawerContent } from '../../components/common/LeadDetailDrawe
 import { LeadSelectedPlots } from '../../components/common/LeadSelectedPlots';
 import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 import './LeadsPage.css';
+import { CollapsibleCard, DrawerSectionControls } from '../../components/common/CollapsibleCard';
+import { LeadNotesTimeline } from '../../components/common/LeadNotesTimeline';
 
 export const normalizePhone = (phone?: string): string | null => {
   if (!phone) return null;
@@ -2067,20 +2069,21 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
             (selectedLead as any).investmentRange ||
             null;
 
-          /** ── User-facing message ── */
-          const userMessage =
+          /** ── What the customer wrote themselves, and the agents' notes log ── */
+          const inquiryMessage =
             (selectedLead as any).message ||
             (selectedLead as any).userMessage ||
             selectedLead.customFields?.message ||
             selectedLead.customFields?.userMessage ||
-            selectedLead.notes ||
             null;
+          const notesLog = selectedLead.notes || null;
 
 
 
 
           return (
             <>
+              <DrawerSectionControls />
               {/* ── Quick Info Banner (Assigned Agent) — only shown when lead has a real assignment (1.4) ── */}
               {hasRealAssignment(selectedLead) && (
                 <div className="lead-quick-banner">
@@ -2117,8 +2120,11 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
               )}
 
               {/* ── Contact & Profile Details ── */}
-              <div className="card lead-detail-card">
-                <h4 className="lead-detail-title">Contact &amp; Profile Details</h4>
+              <CollapsibleCard
+                title="Contact & profile details"
+                storageKey="lead:contact"
+                summary={[selectedLead.email, selectedLead.location].filter(Boolean).join(' · ') || undefined}
+              >
                 <div className="lead-detail-grid">
                   <div>
                     <span className="lead-detail-label">Email:</span>
@@ -2139,12 +2145,15 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                     </div>
                   </div>
                 </div>
-              </div>
+              </CollapsibleCard>
 
               {/* ── GHL IRM: Investment Capacity (replaces Preferred Asset Class + Investment Horizon unless confirmed by IRM) ── */}
               {isGhlIrm ? (
-                <div className="card lead-custom-card">
-                  <h4 className="lead-custom-title">Investment Details</h4>
+                <CollapsibleCard
+                  title="Investment details"
+                  storageKey="lead:investment"
+                  summary={investmentCapacity ? String(investmentCapacity) : 'Not specified'}
+                >
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div>
                       <span className="lead-detail-label">Investment Capacity:</span>
@@ -2186,7 +2195,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                       return null;
                     })()}
                   </div>
-                </div>
+                </CollapsibleCard>
               ) : (
                 /* Non-IRM tenants: show the generic custom attributes exactly as before */
                 (() => {
@@ -2205,8 +2214,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                     .filter(Boolean);
                   if (rows.length === 0) return null;
                   return (
-                    <div className="card lead-custom-card">
-                      <h4 className="lead-custom-title">{tenant?.name} Custom Attributes</h4>
+                    <CollapsibleCard title={`${tenant?.name || ''} custom attributes`} storageKey="lead:custom" summary={`${rows.length} ${rows.length === 1 ? 'field' : 'fields'}`}>
                       <div className="lead-detail-grid">
                         {rows.map(item => (
                           <div key={item!.id}>
@@ -2215,22 +2223,13 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                           </div>
                         ))}
                       </div>
-                    </div>
+                    </CollapsibleCard>
                   );
                 })()
               )}
 
-              {/* ── Message from User ── */}
-              <div className="card lead-custom-card">
-                <h4 className="lead-custom-title">Message from User</h4>
-                <div className="lead-user-message-box">
-                  {userMessage ? (
-                    <div className="lead-user-message-text">{userMessage}</div>
-                  ) : (
-                    <div className="lead-user-message-empty">No message available</div>
-                  )}
-                </div>
-              </div>
+              {/* ── Customer's message + Activity & notes ── */}
+              <LeadNotesTimeline inquiry={inquiryMessage} notes={notesLog} storageScope="lead" />
 
               {tenant?.slug === 'jamin' && (
                 <LeadSelectedPlots leadId={selectedLead.id} />

@@ -16,6 +16,7 @@ import { storageService } from '../../services/storageService';
 import { getCalls } from '../../services/ghlApiService';
 import { useAuth } from '../../context/AuthContext';
 import { StatusChip } from './StatusChip';
+import { CollapsibleCard } from './CollapsibleCard';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
 
 interface LeadDetailDrawerContentProps {
@@ -241,10 +242,10 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
 
       {/* ── Lead / Investor Details ──────────────────────────────────────────── */}
       {(!sectionsOnly || sectionsOnly.includes('details')) && (
-        <div className="card">
-        <h4 style={{ fontSize: 15, fontWeight: 700, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Building2 size={16} color="var(--primary-600)" /> Lead / Investor Details
-        </h4>
+        <CollapsibleCard
+          title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><Building2 size={15} color="var(--primary-600)" /> Lead / investor details</span>}
+          storageKey="drawer:details"
+        >
 
         {selectedLead ? (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontSize: 13 }}>
@@ -424,7 +425,7 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
             )}
           </div>
         )}
-      </div>
+      </CollapsibleCard>
       )}
 
       {/* ── Previous Consultations ─────────────────────────────────────── */}
@@ -530,10 +531,11 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
 
       {/* ── Call Recordings ────────────────────────────────────────────── */}
       {(!sectionsOnly || sectionsOnly.includes('callRecordings')) && (
-        <div className="card">
-        <h4 style={{ fontSize: 15, fontWeight: 700, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Phone size={16} color="var(--primary-600)" /> Call Recordings
-        </h4>
+        <CollapsibleCard
+          title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><Phone size={15} color="var(--primary-600)" /> Call recordings</span>}
+          storageKey="drawer:calls"
+          summary={`${selectedCalls.length} ${selectedCalls.length === 1 ? 'call' : 'calls'}`}
+        >
 
         {!isJamin && (
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
@@ -675,7 +677,7 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
             })}
           </div>
         )}
-      </div>
+      </CollapsibleCard>
       )}
     </div>
   );

@@ -29,6 +29,8 @@ import { formatDateYMD, getPresetDates } from '../../utils/dateUtils';
 import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 import { isJaminAdminUser } from '../../utils/tenantRoles';
 import './AssignedLeadsPage.css';
+import { CollapsibleCard, DrawerSectionControls } from '../../components/common/CollapsibleCard';
+import { LeadNotesTimeline } from '../../components/common/LeadNotesTimeline';
 
 interface AssignedLeadsPageProps {
   onNavigate?: (route: string) => void;
@@ -1001,6 +1003,7 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
       >
         {selectedLead && (
           <>
+            <DrawerSectionControls />
             {/* Quick Info Banner */}
             {(() => {
               const info = resolveLeadOwnership(selectedLead);
@@ -1052,10 +1055,11 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
             })()}
 
             {/* Core Details */}
-            <div className="card lead-detail-card">
-              <h4 className="lead-detail-title">
-                Contact & Profile Details
-              </h4>
+            <CollapsibleCard
+              title="Contact & profile details"
+              storageKey="assigned:contact"
+              summary={[selectedLead.email, selectedLead.location].filter(Boolean).join(' · ') || undefined}
+            >
               <div className="lead-detail-grid">
                 <div>
                   <span className="lead-detail-label">Email:</span>
@@ -1076,7 +1080,7 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
                   </div>
                 </div>
               </div>
-            </div>
+            </CollapsibleCard>
 
             {/* Tenant-Specific Dynamic Custom Fields */}
             {(() => {
@@ -1101,10 +1105,7 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
               if (rows.length === 0) return null;
 
               return (
-                <div className="card lead-custom-card">
-                  <h4 className="lead-custom-title">
-                    {tenant?.name} Custom Attributes
-                  </h4>
+                <CollapsibleCard title={`${tenant?.name || ''} custom attributes`} storageKey="assigned:custom" summary={`${rows.length} ${rows.length === 1 ? 'field' : 'fields'}`}>
                   <div className="lead-detail-grid">
                     {rows.map(item => (
                       <div key={item!.id}>
@@ -1115,18 +1116,13 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
                       </div>
                     ))}
                   </div>
-                </div>
+                </CollapsibleCard>
               );
             })()}
 
-            {/* Notes */}
+            {/* Activity & notes */}
             {selectedLead.notes && (
-              <div className="card lead-custom-card">
-                <h4 className="lead-custom-title">Notes</h4>
-                <div style={{ fontSize: 13, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>
-                  {selectedLead.notes}
-                </div>
-              </div>
+              <LeadNotesTimeline notes={selectedLead.notes} storageScope="assigned" />
             )}
           </>
         )}

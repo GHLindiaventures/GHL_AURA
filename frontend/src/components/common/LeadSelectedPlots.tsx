@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Map as MapIcon } from 'lucide-react';
 import { jaminApiService, type LeadPlotSelection } from '../../services/jaminApiService';
+import { CollapsibleCard } from './CollapsibleCard';
 
 interface LeadSelectedPlotsProps {
   leadId: string | number;
@@ -51,10 +52,11 @@ export const LeadSelectedPlots: React.FC<LeadSelectedPlotsProps> = ({ leadId }) 
   }, [leadId]);
 
   return (
-    <div className="card lead-custom-card" aria-label="Selected plots">
-      <h4 className="lead-custom-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <MapIcon size={16} /> Selected Plot{items.length === 1 ? '' : 's'}
-      </h4>
+    <CollapsibleCard
+      title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><MapIcon size={15} /> Selected plot{items.length === 1 ? '' : 's'}</span>}
+      storageKey="lead:plots"
+      summary={loading ? undefined : items.length === 0 ? 'None yet' : String(items.length)}
+    >
 
       {loading ? (
         <div className="lead-user-message-empty">Loading…</div>
@@ -105,6 +107,6 @@ export const LeadSelectedPlots: React.FC<LeadSelectedPlotsProps> = ({ leadId }) 
           })}
         </div>
       )}
-    </div>
+    </CollapsibleCard>
   );
 };
