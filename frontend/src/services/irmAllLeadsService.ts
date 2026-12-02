@@ -113,26 +113,23 @@ export async function fetchIrmAllLeads(
 
   const items: IrmAllLeadItem[] = irmLeads.map(l => {
     const cleanPhone = (l.phone || '').replace(/\D/g, '').slice(-10);
-    const leadNameLower = (l.name || '').trim().toLowerCase();
 
     const matchedOther = (apiOtherRecords || []).find((r: any) => {
       const rPhone = (r.contactPhone || '').replace(/\D/g, '').slice(-10);
       return (cleanPhone && rPhone === cleanPhone) ||
-        (leadNameLower && r.contactName && r.contactName.trim().toLowerCase() === leadNameLower) ||
         (r.leadId && String(r.leadId) === String(l.id));
     });
     const isOther = Boolean(matchedOther);
 
     const matchedCustomer = allCustomers.find(c => {
       const cPhone = (c.phone || '').replace(/\D/g, '').slice(-10);
-      return (cleanPhone && cPhone === cleanPhone) || (c.name && c.name.toLowerCase() === l.name.toLowerCase());
+      return Boolean(cleanPhone && cPhone === cleanPhone);
     });
 
     const matchedDeal = allDeals.find(d => {
       const dPhone = (d.phone || '').replace(/\D/g, '').slice(-10);
       return (cleanPhone && dPhone === cleanPhone) ||
-        (matchedCustomer && String(d.customerId) === String(matchedCustomer.id)) ||
-        (d.customerName && d.customerName.toLowerCase() === l.name.toLowerCase());
+        (matchedCustomer && String(d.customerId) === String(matchedCustomer.id));
     });
 
     const matchedFollowup = pendingFollowups.find(f => {

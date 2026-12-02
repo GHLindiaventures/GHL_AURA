@@ -161,7 +161,7 @@ export const InvestorsPage: React.FC = () => {
       const dDigits = (d.phone || '').replace(/\D/g, '').slice(-10);
       if (fDigits && dDigits && dDigits === fDigits) return true;
       if (d.email && inv.email && d.email.trim().toLowerCase() === inv.email.trim().toLowerCase()) return true;
-      if (d.customerName && inv.name && d.customerName.trim().toLowerCase() === inv.name.trim().toLowerCase()) return true;
+      if ((!fDigits || !dDigits) && d.customerName && inv.name && d.customerName.trim().toLowerCase() === inv.name.trim().toLowerCase()) return true;
       return false;
     });
   };

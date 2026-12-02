@@ -718,7 +718,7 @@ export const enrichDealWithContact = (
     if (custIdStr && String(c.id) === custIdStr) return true;
     const cDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
     if (cDigits && dealPhoneDigits && cDigits === dealPhoneDigits) return true;
-    if (dealNameLower && c.name && c.name.trim().toLowerCase() === dealNameLower) return true;
+    if (!custIdStr && !dealPhoneDigits && dealNameLower && c.name && c.name.trim().toLowerCase() === dealNameLower) return true;
     return false;
   });
 
@@ -726,7 +726,7 @@ export const enrichDealWithContact = (
     if (custIdStr && String(l.id) === custIdStr) return true;
     const lDigits = (l.phone || '').replace(/\D/g, '').slice(-10);
     if (lDigits && dealPhoneDigits && lDigits === dealPhoneDigits) return true;
-    if (dealNameLower && l.name && l.name.trim().toLowerCase() === dealNameLower) return true;
+    if (!custIdStr && !dealPhoneDigits && dealNameLower && l.name && l.name.trim().toLowerCase() === dealNameLower) return true;
     return false;
   }) : null;
 

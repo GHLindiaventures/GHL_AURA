@@ -341,7 +341,7 @@ export const Investor360Modal: React.FC<Investor360ModalProps> = ({
     if (c.customerId && String(c.customerId) === String(investor.id)) return true;
     const cDigits = (c.contactPhone || '').replace(/\D/g, '').slice(-10);
     if (fDigits && cDigits && cDigits === fDigits) return true;
-    if (c.contactName && c.contactName.trim().toLowerCase() === invName) return true;
+    if ((!fDigits || !cDigits) && c.contactName && c.contactName.trim().toLowerCase() === invName) return true;
     return false;
   });
 
@@ -349,7 +349,7 @@ export const Investor360Modal: React.FC<Investor360ModalProps> = ({
     if (con.investorId && String(con.investorId) === String(investor.id)) return true;
     const conDigits = (con.investorPhone || '').replace(/\D/g, '').slice(-10);
     if (fDigits && conDigits && conDigits === fDigits) return true;
-    if (con.investorName && con.investorName.trim().toLowerCase() === invName) return true;
+    if ((!fDigits || !conDigits) && con.investorName && con.investorName.trim().toLowerCase() === invName) return true;
     return false;
   });
 
@@ -357,7 +357,7 @@ export const Investor360Modal: React.FC<Investor360ModalProps> = ({
     if (f.contactId && String(f.contactId) === String(investor.id)) return true;
     const fPhoneDigits = (f.contactPhone || '').replace(/\D/g, '').slice(-10);
     if (fDigits && fPhoneDigits && fPhoneDigits === fDigits) return true;
-    if (f.contactName && f.contactName.trim().toLowerCase() === invName) return true;
+    if ((!fDigits || !fPhoneDigits) && f.contactName && f.contactName.trim().toLowerCase() === invName) return true;
     return false;
   });
 
