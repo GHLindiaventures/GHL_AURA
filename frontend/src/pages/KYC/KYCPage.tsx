@@ -2659,6 +2659,10 @@ const GhlIrmKycView: React.FC = () => {
             </div>
           </div>
 
+          <div className="kyc-progress-caption">
+            Step <strong>{currentStep}</strong> of 5 · <strong>{stepTitles.find(t => t.step === currentStep)?.label}</strong> · {Math.round(((currentStep - 1) / 5) * 100)}% complete
+          </div>
+
           {/* Assisted KYC Banner */}
           {isAssistedFlow && (
             <div className="kyc-assisted-banner">
@@ -2694,6 +2698,7 @@ const GhlIrmKycView: React.FC = () => {
 
           {/* Step Form Body */}
           <div className="kyc-step-body">
+            <div className="kyc-required-legend"><span className="kyc-required-star">*</span> Required field</div>
             {/* ── STEP 1: BASIC DETAILS ── */}
             {currentStep === 1 && (
               <div>
@@ -3672,12 +3677,12 @@ const GhlIrmKycView: React.FC = () => {
                     {isStepSaving
                       ? 'Saving & Uploading Documents...'
                       : currentStep === 1
-                      ? 'Continue to Identity Details (Step 2) →'
+                      ? 'Next: Identity Details →'
                       : currentStep === 2
-                      ? 'Continue to Bank Details (Step 3) →'
+                      ? 'Next: Bank Details →'
                       : currentStep === 3
-                      ? 'Continue to Demat Details (Step 4) →'
-                      : 'Continue to Nominee Details (Step 5) →'}
+                      ? 'Next: Demat Account →'
+                      : 'Next: Nominee Details →'}
                   </button>
                 ) : (
                   <button

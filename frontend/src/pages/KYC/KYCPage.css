@@ -3069,3 +3069,111 @@
   }
 }
 
+
+
+/* ── Assisted KYC wizard polish ──
+   The wizard markup used several class names that had no styles (banner, section sub-titles, guidance box, required
+   star, validation summary). They are defined here, and the step layout is tightened up. */
+
+.kyc-flow-card { padding: 24px 28px 0; }
+
+/* Stepper */
+.kyc-step-label { font-size: 13px; color: var(--text-secondary); }
+.kyc-step-item.active .kyc-step-label { color: var(--primary-600); }
+.kyc-progress-caption {
+  max-width: 900px;
+  margin: -12px auto 20px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.kyc-progress-caption strong { color: var(--text-primary); }
+
+/* Assisted banner */
+.kyc-assisted-banner { justify-content: flex-start; align-items: flex-start; }
+.kyc-assisted-banner-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(124, 58, 237, 0.16);
+  color: #8b5cf6;
+}
+.dark-theme .kyc-assisted-banner-icon { color: #a78bfa; }
+.kyc-assisted-banner-content { flex: 1; min-width: 0; }
+.kyc-assisted-banner-title { font-size: 14px; font-weight: 700; color: var(--text-primary); margin-bottom: 3px; }
+.kyc-assisted-banner-desc { font-size: 12.5px; line-height: 1.55; color: var(--text-secondary); }
+.kyc-assisted-banner-saved {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #047857;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  white-space: nowrap;
+}
+.dark-theme .kyc-assisted-banner-saved { color: #34d399; }
+
+/* Validation summary */
+.kyc-validation-summary { align-items: center; }
+.kyc-validation-summary-icon { flex: none; color: #ef4444; }
+.kyc-validation-summary-text { flex: 1; font-size: 13px; font-weight: 600; line-height: 1.5; }
+
+/* Step header and guidance */
+.kyc-step-title { font-size: 20px; }
+.kyc-step-subtitle { font-size: 14px; color: var(--text-secondary); }
+.kyc-step-guidance-box { align-items: flex-start; font-size: 13px; line-height: 1.55; }
+.kyc-step-guidance-box-icon { flex: none; margin-top: 2px; color: #0891b2; }
+.kyc-step-guidance-box-text { flex: 1; min-width: 0; }
+.kyc-step-guidance-box-text strong { color: var(--text-primary); }
+
+/* Section cards: title with a small sub-title underneath (was a giant right-aligned line) */
+.kyc-form-section-card { padding: 20px 22px 6px; }
+.kyc-form-section-header { flex-direction: column; align-items: flex-start; gap: 3px; }
+.kyc-form-section-subtitle { margin: 0; font-size: 12.5px; font-weight: 400; color: var(--text-secondary); }
+.kyc-form-grid, .kyc-form-grid-3 { gap: 16px 18px; }
+.kyc-card-label, .kyc-flow-card .form-label { font-size: 13px; font-weight: 600; }
+
+.kyc-required-star { color: #ef4444; margin-left: 2px; font-weight: 700; }
+.kyc-required-legend { max-width: 900px; margin: 0 auto 10px; font-size: 12px; color: var(--text-secondary); text-align: right; }
+
+/* Navigation stays visible while a long step is scrolled */
+.kyc-nav-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  margin: 28px -28px 0;
+  padding: 14px 28px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-base);
+  box-shadow: 0 -10px 18px -14px rgba(0, 0, 0, 0.35);
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .kyc-flow-card { padding: 16px 16px 0; }
+  .kyc-form-grid, .kyc-form-grid-3 { grid-template-columns: 1fr; }
+  .kyc-form-section-card { padding: 16px 14px 4px; }
+  /* Banner: icon and draft pill on the first row, the text full width below */
+  .kyc-assisted-banner { flex-wrap: wrap; align-items: center; }
+  .kyc-assisted-banner-content { flex: 1 1 100%; order: 3; }
+  .kyc-assisted-banner-saved { margin-left: auto; }
+  /* Stepper: keep the five circles in one row; only the current step shows its name */
+  .kyc-stepper { flex-direction: row; gap: 0; }
+  .kyc-stepper-line-bg, .kyc-stepper-line-progress { display: block; left: 19px; }
+  .kyc-stepper-line-bg { right: 19px; }
+  .kyc-step-item:not(.active) .kyc-step-label { display: none; }
+  .kyc-step-item.active .kyc-step-label { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); font-size: 12px; }
+  .kyc-stepper-wrapper { margin-bottom: 44px; }
+  .kyc-progress-caption { margin-top: 0; }
+  .kyc-nav-bar { margin: 24px -16px 0; padding: 12px 16px; flex-wrap: wrap; }
+  .kyc-nav-bar .btn { flex: 1 1 auto; justify-content: center; }
+}
