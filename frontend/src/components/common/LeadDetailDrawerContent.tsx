@@ -119,8 +119,9 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
          String((c as any).investorId) === String(contactId))
     );
 
+    // A name is only used for old records that carry neither a lead id nor a phone number.
     const isNameMatch =
-      !isIdMatch && !isPhoneMatch &&
+      !isIdMatch && !isPhoneMatch && !c.leadId && !cPhoneDigits &&
       Boolean(
         contactName && c.contactName &&
         c.contactName.trim().toLowerCase() === contactName.trim().toLowerCase()

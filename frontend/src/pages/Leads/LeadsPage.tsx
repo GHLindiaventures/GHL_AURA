@@ -297,6 +297,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
     return new Set(
       merged
         .filter((f: any) => String(f.status || '').toLowerCase() === 'pending')
+        .filter((f: any) => !f.contactId && !String(f.contactPhone || '').replace(/\D/g, ''))
         .map((f: any) => (f.contactName || '').trim().toLowerCase())
         .filter(Boolean)
     );
@@ -374,6 +375,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
       const pendingFollowupNames = new Set<string>(
         combinedAllFus
           .filter(f => String(f.status || '').toLowerCase() === 'pending')
+          .filter(f => !f.contactId && !String(f.contactPhone || '').replace(/\D/g, ''))
           .map(f => (f.contactName || '').trim().toLowerCase())
           .filter(Boolean)
       );

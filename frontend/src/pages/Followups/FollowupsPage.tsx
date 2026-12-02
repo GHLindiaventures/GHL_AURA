@@ -947,7 +947,7 @@ export const FollowupsPage: React.FC = () => {
       if (drawerFollowup.contactId && drawerFollowup.contactId !== 'contact-new' && l.id === drawerFollowup.contactId) return true;
       const lDigits = (l.phone || '').replace(/\D/g, '').slice(-10);
       if (lDigits && fDigits && lDigits === fDigits) return true;
-      if (l.name && drawerFollowup.contactName && l.name.trim().toLowerCase() === drawerFollowup.contactName.trim().toLowerCase()) return true;
+      if (!fDigits && !(drawerFollowup.contactId && drawerFollowup.contactId !== 'contact-new') && l.name && drawerFollowup.contactName && l.name.trim().toLowerCase() === drawerFollowup.contactName.trim().toLowerCase()) return true;
       return false;
     }) || null;
 
@@ -955,7 +955,7 @@ export const FollowupsPage: React.FC = () => {
       if (drawerFollowup.contactId && c.id === drawerFollowup.contactId) return true;
       const cDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
       if (cDigits && fDigits && cDigits === fDigits) return true;
-      if (c.name && drawerFollowup.contactName && c.name.trim().toLowerCase() === drawerFollowup.contactName.trim().toLowerCase()) return true;
+      if (!fDigits && !(drawerFollowup.contactId && drawerFollowup.contactId !== 'contact-new') && c.name && drawerFollowup.contactName && c.name.trim().toLowerCase() === drawerFollowup.contactName.trim().toLowerCase()) return true;
       return false;
     }) || null;
 
@@ -2409,7 +2409,7 @@ export const FollowupsPage: React.FC = () => {
               if (drawerFollowup.contactId && drawerFollowup.contactId !== 'contact-new' && String(l.id) === String(drawerFollowup.contactId)) return true;
               const lDigits = (l.phone || '').replace(/\D/g, '').slice(-10);
               if (lDigits && fDigits && lDigits === fDigits) return true;
-              if (l.name && drawerFollowup.contactName && l.name.trim().toLowerCase() === drawerFollowup.contactName.trim().toLowerCase()) return true;
+              if (!fDigits && !(drawerFollowup.contactId && drawerFollowup.contactId !== 'contact-new') && l.name && drawerFollowup.contactName && l.name.trim().toLowerCase() === drawerFollowup.contactName.trim().toLowerCase()) return true;
               return false;
             }) || null;
 
@@ -2417,7 +2417,7 @@ export const FollowupsPage: React.FC = () => {
               if (drawerFollowup.contactId && c.id === drawerFollowup.contactId) return true;
               const cDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
               if (cDigits && fDigits && cDigits === fDigits) return true;
-              if (c.name && drawerFollowup.contactName && c.name.trim().toLowerCase() === drawerFollowup.contactName.trim().toLowerCase()) return true;
+              if (!fDigits && !(drawerFollowup.contactId && drawerFollowup.contactId !== 'contact-new') && c.name && drawerFollowup.contactName && c.name.trim().toLowerCase() === drawerFollowup.contactName.trim().toLowerCase()) return true;
               return false;
             }) || null;
 

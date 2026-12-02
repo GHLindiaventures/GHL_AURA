@@ -640,7 +640,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!matchedLead && callPhoneDigits) {
         matchedLead = combinedLeads.find((l: Lead) => normalize(l.phone) === callPhoneDigits);
       }
-      if (!matchedLead && lastCallRecord.contactName) {
+      if (!matchedLead && !callPhoneDigits && lastCallRecord.contactName) {
         matchedLead = combinedLeads.find((l: Lead) => (l.name || '').trim().toLowerCase() === lastCallRecord.contactName.trim().toLowerCase());
       }
       if (!matchedLead && lastCallRecord.sourceFollowupId?.startsWith('flw-lead-')) {
@@ -695,14 +695,14 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       let matchedDeal = dealsList.find((d: Deal) =>
         (callTargetId && (String(d.id) === String(callTargetId) || String(d.customerId) === String(callTargetId))) ||
         (callPhoneDigits && d.phone && normalize(d.phone) === callPhoneDigits) ||
-        (lastCallRecord.contactName && (d.customerName || '').trim().toLowerCase() === lastCallRecord.contactName.trim().toLowerCase())
+        (!callPhoneDigits && lastCallRecord.contactName && (d.customerName || '').trim().toLowerCase() === lastCallRecord.contactName.trim().toLowerCase())
       );
 
       const customersList = await apiGetCustomers(tenant.id).catch(() => storageService.getCustomers(tenant.id) || []);
       let matchedCustomer = customersList.find((c: Customer) =>
         (callTargetId && String(c.id) === String(callTargetId)) ||
         (callPhoneDigits && c.phone && normalize(c.phone) === callPhoneDigits) ||
-        (lastCallRecord.contactName && (c.name || '').trim().toLowerCase() === lastCallRecord.contactName.trim().toLowerCase())
+        (!callPhoneDigits && lastCallRecord.contactName && (c.name || '').trim().toLowerCase() === lastCallRecord.contactName.trim().toLowerCase())
       );
 
       // Locate existing follow-up for this contact if any exists
@@ -1499,7 +1499,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ? allLeads.find((l: Lead) => l.id === leadId)
         : allLeads.find((l: Lead) =>
           (callPhoneDigits && normalize(l.phone) === callPhoneDigits) ||
-          (l.name && l.name.toLowerCase() === lastCallRecord.contactName.toLowerCase())
+          (!callPhoneDigits && l.name && l.name.toLowerCase() === lastCallRecord.contactName.toLowerCase())
         );
 
       if (matchedLead) {
