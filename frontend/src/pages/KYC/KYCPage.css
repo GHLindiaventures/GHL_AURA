@@ -3145,16 +3145,11 @@
 .kyc-required-star { color: #ef4444; margin-left: 2px; font-weight: 700; }
 .kyc-required-legend { max-width: 900px; margin: 0 auto 10px; font-size: 12px; color: var(--text-secondary); text-align: right; }
 
-/* Navigation stays visible while a long step is scrolled */
+/* Navigation sits at the end of the form (not floating over the fields) */
 .kyc-nav-bar {
-  position: sticky;
-  bottom: 0;
-  z-index: 20;
-  margin: 28px -28px 0;
-  padding: 14px 28px;
-  background: var(--bg-surface);
+  margin-top: 28px;
+  padding: 18px 0 24px;
   border-top: 1px solid var(--border-base);
-  box-shadow: 0 -10px 18px -14px rgba(0, 0, 0, 0.35);
   gap: 12px;
 }
 
@@ -3174,6 +3169,6 @@
   .kyc-step-item.active .kyc-step-label { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); font-size: 12px; }
   .kyc-stepper-wrapper { margin-bottom: 44px; }
   .kyc-progress-caption { margin-top: 0; }
-  .kyc-nav-bar { margin: 24px -16px 0; padding: 12px 16px; flex-wrap: wrap; }
+  .kyc-nav-bar { margin-top: 24px; padding: 14px 0 20px; flex-wrap: wrap; }
   .kyc-nav-bar .btn { flex: 1 1 auto; justify-content: center; }
 }
