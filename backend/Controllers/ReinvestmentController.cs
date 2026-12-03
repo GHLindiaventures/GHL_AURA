@@ -38,7 +38,43 @@ public class ReinvestmentController : ControllerBase
         var companyId = _user.CompanyId ?? 0;
         if (companyId <= 0) return Unauthorized();
         var match = await _matcher.FindAsync(companyId, phone, email, pan, ct);
-        return Ok(ApiResponse<ExistingInvestorMatch>.SuccessResult(match));
+        var result = new ContactCheckResult
+        {
+            Matched = match.Matched, Kind = match.Kind, Confidence = match.Confidence, MatchedBy = match.MatchedBy,
+            Name = match.Name, InvestorId = match.InvestorId, KycId = match.KycId, KycStatus = match.KycStatus,
+            CustomerId = match.CustomerId, DealStage = match.DealStage, PreviousIrmId = match.PreviousIrmId,
+            PreviousIrmName = match.PreviousIrmName, PreviousIrmUnavailableReason = match.PreviousIrmUnavailableReason,
+            Summary = match.Summary,
+        };
+
+        // A lead for the same person (same phone / e-mail) that is already in the list
+        var normPhone = backend.Helpers.ContactNormalizer.NormalizePhone(phone);
+        var normEmail = backend.Helpers.ContactNormalizer.NormalizeEmail(email);
+        if (normPhone != null || normEmail != null)
+        {
+            var lead = await _db.Leads.AsNoTracking()
+                .Where(l => l.CompanyId == companyId &&
+                            ((normPhone != null && l.NormalizedPhone == normPhone) ||
+                             (normEmail != null && l.NormalizedEmail == normEmail)))
+                .OrderBy(l => l.Id)
+                .Select(l => new ExistingLeadInfo { Id = l.Id, Name = l.Name, Status = l.Status, AssignedAgentName = l.AssignedAgent != null ? l.AssignedAgent.Name : null })
+                .FirstOrDefaultAsync(ct);
+            result.ExistingLead = lead;
+        }
+        return Ok(ApiResponse<ContactCheckResult>.SuccessResult(result));
+    }
+
+    public class ExistingLeadInfo
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public string Status { get; set; } = string.Empty;
+        public string? AssignedAgentName { get; set; }
+    }
+
+    public class ContactCheckResult : ExistingInvestorMatch
+    {
+        public ExistingLeadInfo? ExistingLead { get; set; }
     }
 
     public class CreateReinvestmentRequestDto

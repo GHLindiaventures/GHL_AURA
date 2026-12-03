@@ -13,6 +13,8 @@ export interface ExistingContactMatch {
   previousIrmName?: string | null;
   previousIrmUnavailableReason?: string | null;
   summary: string;
+  /** A lead with the same phone / e-mail that is already in the list. */
+  existingLead?: { id: number; name: string; status: string; assignedAgentName?: string | null } | null;
 }
 
 export interface ReinvestmentEnquiryInput {
@@ -35,7 +37,7 @@ export const reinvestmentService = {
       if (pan) qs.set('pan', pan);
       const res = await apiClient.get<any>(`/reinvestment/check?${qs.toString()}`);
       const data = res?.success ? (res.data as ExistingContactMatch) : null;
-      return data && data.matched ? data : null;
+      return data && (data.matched || data.existingLead) ? data : null;
     } catch {
       return null;
     }

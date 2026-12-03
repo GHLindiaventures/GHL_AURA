@@ -773,7 +773,7 @@ public class LeadService : ILeadService
             if (existingLead != null)
             {
                 // If already assigned to the current user (e.g. IRM), update and reuse the canonical record without overwriting follow-up state
-                if (existingLead.AssignedAgentId == targetAgentId)
+                if (targetAgentId.HasValue && existingLead.AssignedAgentId == targetAgentId)
                 {
                     if (!string.IsNullOrWhiteSpace(dto.Name)) existingLead.Name = dto.Name.Trim();
                     if (!string.IsNullOrWhiteSpace(dto.Location)) existingLead.Location = dto.Location.Trim();
@@ -825,7 +825,7 @@ public class LeadService : ILeadService
                     return ApiResponse<LeadResponseDto>.SuccessResult(MapToDto(existingLead), "Existing lead updated and ready in your active list.");
                 }
 
-                var assignedTo = existingLead.AssignedAgent?.Name ?? "another agent";
+                var assignedTo = existingLead.AssignedAgent?.Name ?? (existingLead.AssignedAgentId == null ? "nobody yet (unassigned)" : "another agent");
                 return ApiResponse<LeadResponseDto>.FailureResult(
                     $"A lead already exists with this contact information: {existingLead.Name} ({existingLead.Phone} / {existingLead.Email}), currently assigned to {assignedTo}.",
                     new List<string> { "Duplicate contact information" });

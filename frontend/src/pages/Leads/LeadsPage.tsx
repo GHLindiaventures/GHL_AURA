@@ -1344,6 +1344,13 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
 
       // Check if contact already exists as Lead (not in follow-up)
       if (existingMatch) {
+        if (isAssignAdmin) {
+          const where = existingMatch.assignedAgentName ? `assigned to ${existingMatch.assignedAgentName}` : 'unassigned';
+          const msg = `A lead already exists for "${existingMatch.name}" (${existingMatch.phone}, ${existingMatch.status || 'New'}, ${where}). It was not changed and no new lead was created.`;
+          setFormErrorMessage(msg);
+          showToast(`⚠️ ${msg}`);
+          return;
+        }
         if (existingMatch.assignedAgentId && String(existingMatch.assignedAgentId) !== String(resolvedAgentId)) {
           showToast(`⚠️ Lead already exists for "${existingMatch.name}" and is currently assigned to ${existingMatch.assignedAgentName || 'another agent'}.`);
           return;
@@ -2394,15 +2401,26 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
           {existingContact && existingDismissedFor !== existingKey && (
             <div role="alert" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: 8, padding: '12px 14px', marginBottom: 14 }}>
               <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>
-                This person is already in the system
+                {existingContact.matched ? 'This person is already in the system' : 'A lead with this phone / e-mail already exists'}
               </div>
-              <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>{existingContact.summary}</div>
+              {existingContact.matched && (
+                <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>{existingContact.summary}</div>
+              )}
+              {existingContact.existingLead && (
+                <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5, marginTop: existingContact.matched ? 4 : 0 }}>
+                  Existing lead: <strong>{existingContact.existingLead.name}</strong> · {existingContact.existingLead.status || 'New'} ·{' '}
+                  {existingContact.existingLead.assignedAgentName ? `assigned to ${existingContact.existingLead.assignedAgentName}` : 'unassigned'}.
+                  {isAssignAdmin ? ' Saving will not create another lead and will not change it.' : ''}
+                </div>
+              )}
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-                <button type="button" className="btn btn-primary btn-sm" disabled={isSendingReinvestment} onClick={handleSendToReinvestment}>
-                  {isSendingReinvestment ? 'Sending…' : 'Send to reinvestment requests'}
-                </button>
+                {existingContact.matched && (
+                  <button type="button" className="btn btn-primary btn-sm" disabled={isSendingReinvestment} onClick={handleSendToReinvestment}>
+                    {isSendingReinvestment ? 'Sending…' : 'Send to reinvestment requests'}
+                  </button>
+                )}
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExistingDismissedFor(existingKey)}>
-                  Continue as a new lead
+                  {existingContact.matched ? 'Continue as a new lead' : 'Dismiss'}
                 </button>
               </div>
             </div>
