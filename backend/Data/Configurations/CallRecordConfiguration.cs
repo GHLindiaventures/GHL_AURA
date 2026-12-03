@@ -37,7 +37,19 @@ public class CallRecordConfiguration : IEntityTypeConfiguration<CallRecord>
             .HasMaxLength(64);
 
         builder.Property(cr => cr.RecordingUrl)
-            .HasMaxLength(256);
+            .HasMaxLength(512);
+
+        builder.Property(cr => cr.Provider)
+            .HasMaxLength(20);
+
+        builder.Property(cr => cr.ExternalCallId)
+            .HasMaxLength(128);
+
+        // A synced call (e.g. Callyzer) is stored once, however many times it is delivered.
+        builder.HasIndex(cr => new { cr.CompanyId, cr.Provider, cr.ExternalCallId })
+            .IsUnique()
+            .HasFilter("\"ExternalCallId\" IS NOT NULL")
+            .HasDatabaseName("ix_call_records_provider_external");
 
         builder.Property(cr => cr.Transcript);
 

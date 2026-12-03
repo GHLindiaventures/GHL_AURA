@@ -261,10 +261,16 @@ public class SalesExecutiveCallsController : ControllerBase
             CustomerId = c.CustomerId,
             Timestamp = c.Timestamp,
             CreatedAt = c.CreatedAt,
-            RecordingUrl = c.RecordingUrl,
+            // A Callyzer recording is a raw callyzer.co link; the browser gets only a marker and plays it
+            // through /api/voice/recordings/{id}, like Twilio recordings.
+            RecordingUrl = c.Provider == backend.Services.Callyzer.CallyzerIngestionService.ProviderName
+                ? (string.IsNullOrWhiteSpace(c.RecordingUrl) ? null : "recording:callyzer")
+                : c.RecordingUrl,
             Transcript = c.Transcript,
             TwilioCallSid = c.TwilioCallSid,
-            LeadStatusAtCall = c.LeadStatusAtCall
+            LeadStatusAtCall = c.LeadStatusAtCall,
+            Provider = c.Provider,
+            HasRecording = !string.IsNullOrWhiteSpace(c.RecordingUrl) || !string.IsNullOrWhiteSpace(c.TwilioCallSid)
         };
     }
 

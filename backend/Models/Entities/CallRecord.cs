@@ -44,12 +44,22 @@ public class CallRecord
     public string? TwilioCallSid { get; set; }
 
     /// <summary>
-    /// Recording identifier stored as "recording:{RecordingSid}".
-    /// The actual audio is served by /api/voice/recordings/{callRecordId}
-    /// to avoid exposing Twilio credentials to the browser.
+    /// Where the call came from: null = placed/logged in the app (Twilio), "callyzer" = a SIM call on the
+    /// rep's own phone, synced from Callyzer.
+    /// </summary>
+    [MaxLength(20)]
+    public string? Provider { get; set; }
+
+    /// <summary>The provider's own id for the call (Callyzer call log id). Unique per company + provider.</summary>
+    [MaxLength(128)]
+    public string? ExternalCallId { get; set; }
+
+    /// <summary>
+    /// Twilio: "recording:{RecordingSid}". Callyzer: the https recording URL on callyzer.co.
+    /// Either way the browser plays it through /api/voice/recordings/{callRecordId}, never directly.
     /// Persisted to the database (was previously [NotMapped]).
     /// </summary>
-    [MaxLength(256)]
+    [MaxLength(512)]
     public string? RecordingUrl { get; set; }
 
     /// <summary>

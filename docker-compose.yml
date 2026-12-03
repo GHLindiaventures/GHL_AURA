@@ -46,6 +46,12 @@ services:
       Twilio__TwiMLAppSid: ${TWILIO_TWIML_APP_SID:-}
       Twilio__CallerNumber: ${TWILIO_CALLER_NUMBER:-}
       Twilio__AuthToken: ${TWILIO_AUTH_TOKEN:-}
+      Callyzer__Enabled: ${CALLYZER_ENABLED:-false}
+      Callyzer__CompanyId: ${CALLYZER_COMPANY_ID:-1}
+      Callyzer__BaseUrl: ${CALLYZER_BASE_URL:-https://sandbox.api.callyzer.co/api/v2.3/}
+      Callyzer__ApiToken: ${CALLYZER_API_TOKEN:-}
+      Callyzer__WebhookToken: ${CALLYZER_WEBHOOK_TOKEN:-}
+      Callyzer__SyncIntervalMinutes: ${CALLYZER_SYNC_INTERVAL_MINUTES:-0}
     ports:
       - "127.0.0.1:5106:8080"
     volumes:

@@ -461,6 +461,12 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE call_records ADD COLUMN IF NOT EXISTS ""CallModule"" character varying(50) NULL;
                         ALTER TABLE call_records ADD COLUMN IF NOT EXISTS ""LeadStatusAtCall"" character varying(50) NULL;
                         ALTER TABLE call_records ADD COLUMN IF NOT EXISTS ""Reason"" text NULL;
+                        -- Callyzer (calls from the reps' own SIM phones)
+                        ALTER TABLE call_records ADD COLUMN IF NOT EXISTS ""Provider"" character varying(20) NULL;
+                        ALTER TABLE call_records ADD COLUMN IF NOT EXISTS ""ExternalCallId"" character varying(128) NULL;
+                        ALTER TABLE call_records ALTER COLUMN ""RecordingUrl"" TYPE character varying(512);
+                        CREATE UNIQUE INDEX IF NOT EXISTS ix_call_records_provider_external
+                            ON call_records (""CompanyId"", ""Provider"", ""ExternalCallId"") WHERE ""ExternalCallId"" IS NOT NULL;
                     END IF;
                     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'CallRecords') THEN
                         ALTER TABLE ""CallRecords"" ADD COLUMN IF NOT EXISTS ""TwilioCallSid"" character varying(64) NULL;
