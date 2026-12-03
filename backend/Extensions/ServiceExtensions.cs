@@ -25,6 +25,14 @@ public static class ServiceExtensions
         services.AddHttpClient("TwilioApi", c => c.Timeout = TimeSpan.FromSeconds(20));
         services.AddScoped<backend.Services.Implementations.ITwilioMessagingService, backend.Services.Implementations.TwilioMessagingService>();
 
+        // Callyzer: calls made from the reps' own SIM phones, synced into call_records
+        services.Configure<CallyzerSettings>(configuration.GetSection(CallyzerSettings.SectionName));
+        services.AddHttpClient("Callyzer", c => c.Timeout = TimeSpan.FromMinutes(2));
+        services.AddHttpClient("CallyzerRecordings", c => c.Timeout = TimeSpan.FromSeconds(60));
+        services.AddScoped<backend.Services.Callyzer.CallyzerApiClient>();
+        services.AddScoped<backend.Services.Callyzer.CallyzerIngestionService>();
+        services.AddHostedService<backend.Services.Callyzer.CallyzerSyncBackgroundService>();
+
         var connectionString = configuration.GetConnectionString("DefaultConnection");
         if (string.IsNullOrWhiteSpace(connectionString))
         {
