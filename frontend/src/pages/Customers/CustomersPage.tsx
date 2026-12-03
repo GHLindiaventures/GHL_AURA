@@ -1630,13 +1630,13 @@ export const CustomersPage: React.FC = () => {
                                         <FileText size={14} />
                                         <span>Call Transcript</span>
                                       </div>
-                                      <span className={`badge badge-sm ${(c.transcription || c.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`}>
-                                        {(c.transcription || c.twilioCallSid) ? 'Transcript Available' : 'Transcript unavailable'}
+                                      <span className={`badge badge-sm ${(c.transcription || c.twilioCallSid || c.recordingUrl) ? 'badge-success' : 'badge-neutral'}`}>
+                                        {(c.transcription || c.twilioCallSid || c.recordingUrl) ? 'Transcript Available' : 'Transcript unavailable'}
                                       </span>
                                     </div>
-                                    {(c.transcription || c.twilioCallSid) ? (
+                                    {(c.transcription || c.twilioCallSid || c.recordingUrl) ? (
                                       <div className="customer-call-transcript-wrap">
-                                        <p className="customer-call-transcript-text"><CallTranscriptView callId={c.id} twilioCallSid={c.twilioCallSid} transcription={c.transcription} /></p>
+                                        <p className="customer-call-transcript-text"><CallTranscriptView callId={c.id} twilioCallSid={c.twilioCallSid} recordingUrl={c.recordingUrl} transcription={c.transcription} /></p>
                                       </div>
                                     ) : (
                                       <div className="customer-call-diagnostic-box">
@@ -1839,14 +1839,14 @@ export const CustomersPage: React.FC = () => {
                                     <FileText size={14} />
                                     <span>Call Transcript</span>
                                   </div>
-                                  <span className={`badge badge-sm ${(c.transcription || c.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`}>
-                                    {(c.transcription || c.twilioCallSid) ? 'Transcript Available' : 'Transcript unavailable'}
+                                  <span className={`badge badge-sm ${(c.transcription || c.twilioCallSid || c.recordingUrl) ? 'badge-success' : 'badge-neutral'}`}>
+                                    {(c.transcription || c.twilioCallSid || c.recordingUrl) ? 'Transcript Available' : 'Transcript unavailable'}
                                   </span>
                                 </div>
 
-                                {(c.transcription || c.twilioCallSid) ? (
+                                {(c.transcription || c.twilioCallSid || c.recordingUrl) ? (
                                   <div className="customer-call-transcript-wrap">
-                                    <p className="customer-call-transcript-text"><CallTranscriptView callId={c.id} twilioCallSid={c.twilioCallSid} transcription={c.transcription} /></p>
+                                    <p className="customer-call-transcript-text"><CallTranscriptView callId={c.id} twilioCallSid={c.twilioCallSid} recordingUrl={c.recordingUrl} transcription={c.transcription} /></p>
                                   </div>
                                 ) : (
                                   <div className="customer-call-diagnostic-box">

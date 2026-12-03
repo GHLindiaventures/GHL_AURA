@@ -635,7 +635,7 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
                   )}
 
                   {/* Collapsible Transcription / Honest Transcript State */}
-                  {(c.transcription || c.twilioCallSid) ? (
+                  {(c.transcription || c.twilioCallSid || c.recordingUrl) ? (
                     <div style={{ marginTop: 8 }}>
                       <button
                         type="button"
@@ -661,7 +661,7 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
                             borderLeft: '3px solid var(--primary-600)',
                           }}
                         >
-                          <CallTranscriptView callId={c.id} twilioCallSid={c.twilioCallSid} transcription={c.transcription} />
+                          <CallTranscriptView callId={c.id} twilioCallSid={c.twilioCallSid} recordingUrl={c.recordingUrl} transcription={c.transcription} />
                         </div>
                       )}
                     </div>

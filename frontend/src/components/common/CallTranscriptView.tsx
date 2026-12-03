@@ -4,13 +4,15 @@ import { apiClient } from '../../services/apiClient';
 interface Props {
   callId: string | number;
   twilioCallSid?: string;
+  /** Set for calls with a recording but no Twilio SID (Callyzer phone calls); the backend transcribes those too. */
+  recordingUrl?: string;
   transcription?: string;
 }
 
 type TState = { status: 'idle' | 'loading' | 'processing' | 'completed' | 'unavailable' | 'no_recording' | 'failed' | 'error'; text?: string; message?: string };
 
 /** Shows a call transcript. When none is stored yet, fetches it from Twilio Voice Intelligence on request (starts it if needed). */
-export const CallTranscriptView: React.FC<Props> = ({ callId, twilioCallSid, transcription }) => {
+export const CallTranscriptView: React.FC<Props> = ({ callId, twilioCallSid, recordingUrl, transcription }) => {
   const [st, setSt] = useState<TState>({ status: 'idle' });
   const timer = useRef<number | undefined>(undefined);
   const numericId = parseInt(String(callId).replace(/\D/g, ''), 10);
@@ -33,7 +35,7 @@ export const CallTranscriptView: React.FC<Props> = ({ callId, twilioCallSid, tra
 
   const text = transcription || st.text;
   if (text) return <span style={{ display: 'block', whiteSpace: 'pre-wrap', fontSize: 13, lineHeight: 1.6 }}>{text}</span>;
-  if (!numericId || !twilioCallSid) return <span style={{ fontSize: 12 }}>No transcript for this call.</span>;
+  if (!numericId || (!twilioCallSid && !recordingUrl)) return <span style={{ fontSize: 12 }}>No transcript for this call.</span>;
 
   return (
     <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, flexWrap: 'wrap' }}>

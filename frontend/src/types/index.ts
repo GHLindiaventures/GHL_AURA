@@ -338,6 +338,8 @@ export interface CallRecord {
   isFromOther?: boolean;
   providerCallId?: string;
   twilioCallSid?: string;
+  /** "callyzer" = SIM call from the rep's own phone, synced from Callyzer; undefined = app / Twilio call. */
+  provider?: string;
   contactId?: string;
   leadId?: string;
   customerId?: string;

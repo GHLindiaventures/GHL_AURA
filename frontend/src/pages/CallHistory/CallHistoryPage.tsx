@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { CallTranscriptView } from '../../components/common/CallTranscriptView';
 import { CallRecordingPlayer } from '../../components/common/CallRecordingPlayer';
-import { History, Phone, FileText, Download, AlertCircle, Users, ShieldAlert, Calendar, Clock } from 'lucide-react';
+import { MobileCallWrapUpModal, isPendingMobileWrapUp } from '../../components/calling/MobileCallWrapUpModal';
+import { History, Phone, FileText, Download, AlertCircle, Users, ShieldAlert, Calendar, Clock, ClipboardCheck } from 'lucide-react';
 import Papa from 'papaparse';
 import { CallRecord, User, Consultation } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -28,6 +29,7 @@ export const CallHistoryPage: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [selectedCall, setSelectedCall] = useState<CallRecord | null>(null);
   const [transcriptCall, setTranscriptCall] = useState<CallRecord | null>(null);
+  const [wrapUpCall, setWrapUpCall] = useState<CallRecord | null>(null);
   const [callAuthError, setCallAuthError] = useState<string | null>(null);
 
   const [roleFilter, setRoleFilter] = useState('All');
@@ -416,7 +418,19 @@ export const CallHistoryPage: React.FC = () => {
         header: 'Direction',
         width: '16%',
         sortable: true,
-        render: c => <StatusChip status={c.direction} size="sm" />,
+        render: c => (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+            <StatusChip status={c.direction} size="sm" />
+            {c.provider === 'callyzer' && (
+              <span
+                title="Called from the rep's own phone (synced from Callyzer)"
+                style={{ fontSize: 10, fontWeight: 600, padding: '1px 6px', borderRadius: 999, background: 'var(--bg-surface-hover)', color: 'var(--text-secondary)', border: '1px solid var(--border-base)' }}
+              >
+                📱 Mobile
+              </span>
+            )}
+          </div>
+        ),
       },
       {
         key: 'duration',
@@ -432,7 +446,13 @@ export const CallHistoryPage: React.FC = () => {
         sortable: true,
         render: c => (
           <div>
-            <StatusChip status={c.disposition} size="sm" />
+            {isPendingMobileWrapUp(c) ? (
+              <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: 'rgba(245,158,11,0.12)', color: '#b45309' }}>
+                Wrap-up pending
+              </span>
+            ) : (
+              <StatusChip status={c.disposition} size="sm" />
+            )}
             {c.disposition === 'Skipped' && c.reason && (
               <div
                 style={{
@@ -462,6 +482,13 @@ export const CallHistoryPage: React.FC = () => {
 
     // ── Row actions ───────────────────────────────────────────────────────────
     const rowActions: RowAction<CallRecord>[] = [
+      {
+        // Phone calls synced from Callyzer arrive without an outcome; the rep who made the call records it here.
+        label: 'Wrap up',
+        icon: <ClipboardCheck size={14} style={{ marginRight: 6 }} />,
+        onClick: c => setWrapUpCall(c),
+        hidden: c => !isPendingMobileWrapUp(c) || String(c.agentId) !== String(user?.id),
+      },
       {
         label: 'View Transcript',
         icon: <FileText size={14} style={{ marginRight: 6 }} />,
@@ -522,6 +549,8 @@ export const CallHistoryPage: React.FC = () => {
             <Download size={15} /> Export CSV
           </button>
         </div>
+
+        <MobileCallWrapUpModal call={wrapUpCall} onClose={() => setWrapUpCall(null)} onSaved={() => { void loadData(); }} />
 
         <DataTable
           columns={columns}
@@ -724,13 +753,13 @@ export const CallHistoryPage: React.FC = () => {
                 <div className="card" style={{ padding: 18 }}>
                   <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ textTransform: 'uppercase', color: 'var(--text-muted)', fontSize: 12 }}>Call Transcript</span>
-                    <span className={`badge ${(transcriptCall.transcription || transcriptCall.twilioCallSid) ? 'badge-success' : 'badge-neutral'}`} style={{ fontSize: 11 }}>
-                      {(transcriptCall.transcription || transcriptCall.twilioCallSid) ? 'Transcript Available' : 'Not Available'}
+                    <span className={`badge ${(transcriptCall.transcription || transcriptCall.twilioCallSid || transcriptCall.recordingUrl) ? 'badge-success' : 'badge-neutral'}`} style={{ fontSize: 11 }}>
+                      {(transcriptCall.transcription || transcriptCall.twilioCallSid || transcriptCall.recordingUrl) ? 'Transcript Available' : 'Not Available'}
                     </span>
                   </div>
-                  {(transcriptCall.transcription || transcriptCall.twilioCallSid) ? (
+                  {(transcriptCall.transcription || transcriptCall.twilioCallSid || transcriptCall.recordingUrl) ? (
                     <p style={{ fontSize: 13, color: 'var(--text-primary)', lineHeight: 1.6, whiteSpace: 'pre-wrap', margin: 0 }}>
-                      <CallTranscriptView callId={transcriptCall.id} twilioCallSid={transcriptCall.twilioCallSid} transcription={transcriptCall.transcription} />
+                      <CallTranscriptView callId={transcriptCall.id} twilioCallSid={transcriptCall.twilioCallSid} recordingUrl={transcriptCall.recordingUrl} transcription={transcriptCall.transcription} />
                     </p>
                   ) : (
                     <div

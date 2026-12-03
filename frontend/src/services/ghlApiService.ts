@@ -940,6 +940,7 @@ function mapCallRecord(c: Record<string, any>): CallRecord {
     recordingUrl: recordingUrl,
     transcription: transcription,
     twilioCallSid: c.twilioCallSid || undefined,
+    provider: c.provider || undefined,
     leadStatusAtCall: c.leadStatusAtCall || undefined,
     leadId: c.leadId ? sid(c.leadId) : undefined,
     customerId: c.customerId ? sid(c.customerId) : undefined,
