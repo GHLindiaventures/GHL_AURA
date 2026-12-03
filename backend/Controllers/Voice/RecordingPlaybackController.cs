@@ -50,13 +50,6 @@ public class RecordingPlaybackController : ControllerBase
     [HttpGet("{callRecordId:int}")]
     public async Task<IActionResult> GetRecording(int callRecordId, CancellationToken ct = default)
     {
-        var settings = _twilioOptions.Value;
-        if (!settings.IsConfigured || string.IsNullOrWhiteSpace(settings.AccountSid) || string.IsNullOrWhiteSpace(settings.AuthToken))
-        {
-            return NotFound("Recording playback is unavailable: Twilio is not configured.");
-        }
-
-        var agentId = _currentUser.UserId;
         var role = (_currentUser.Role ?? "").ToLowerInvariant();
         var companyId = _currentUser.CompanyId;
 
@@ -70,6 +63,16 @@ public class RecordingPlaybackController : ControllerBase
         // Authorization: only agents from the same company (or super_admin) can access recordings
         if (role != "super_admin" && companyId.HasValue && callRecord.CompanyId != companyId.Value)
             return StatusCode(403, "Access denied.");
+
+        // Callyzer (SIM call on the rep's phone): the recording is a file on callyzer.co.
+        if (callRecord.Provider == backend.Services.Callyzer.CallyzerIngestionService.ProviderName)
+            return await ProxyCallyzerRecording(callRecord.Id, callRecord.RecordingUrl, ct);
+
+        var settings = _twilioOptions.Value;
+        if (!settings.IsConfigured || string.IsNullOrWhiteSpace(settings.AccountSid) || string.IsNullOrWhiteSpace(settings.AuthToken))
+        {
+            return NotFound("Recording playback is unavailable: Twilio is not configured.");
+        }
 
         var recordingUrl = callRecord.RecordingUrl;
         if ((string.IsNullOrWhiteSpace(recordingUrl) || !recordingUrl.StartsWith("recording:")) && !string.IsNullOrWhiteSpace(callRecord.TwilioCallSid))
@@ -139,6 +142,116 @@ public class RecordingPlaybackController : ControllerBase
     }
 
     /// <summary>
+    /// Transcribes a Callyzer recording with the same Twilio Voice Intelligence service, giving Twilio the
+    /// recording's URL (media_url). The transcript is tagged with CustomerKey "callrecord-{id}" so later
+    /// requests find it. Phone recordings are one mixed channel, so lines are not split into Agent / Customer.
+    /// </summary>
+    private async Task<IActionResult> CallyzerTranscript(backend.Models.Entities.CallRecord call, TwilioSettings settings, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(call.RecordingUrl) || !IsCallyzerMediaUrl(call.RecordingUrl))
+            return Ok(new { status = "no_recording", text = (string?)null, message = "No recording for this call. Call recording may be off on the rep's phone." });
+
+        var customerKey = $"callrecord-{call.Id}";
+        try
+        {
+            var http = _httpClientFactory.CreateClient("TwilioApi");
+            var basic = Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes($"{settings.AccountSid}:{settings.AuthToken}"));
+            http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", basic);
+
+            async Task<System.Text.Json.JsonElement> J(HttpResponseMessage r)
+            {
+                var body = await r.Content.ReadAsStringAsync(ct);
+                if (!r.IsSuccessStatusCode) throw new InvalidOperationException($"Twilio {(int)r.StatusCode}: {body}");
+                return System.Text.Json.JsonDocument.Parse(body).RootElement.Clone();
+            }
+
+            var list = await J(await http.GetAsync($"https://intelligence.twilio.com/v2/Transcripts?CustomerKey={Uri.EscapeDataString(customerKey)}", ct));
+            string? tSid = null, tStatus = null;
+            foreach (var t in list.GetProperty("transcripts").EnumerateArray())
+            {
+                if (t.GetProperty("service_sid").GetString() == settings.IntelligenceServiceSid)
+                {
+                    tSid = t.GetProperty("sid").GetString();
+                    tStatus = t.GetProperty("status").GetString();
+                    break;
+                }
+            }
+
+            if (tSid == null)
+            {
+                var channel = System.Text.Json.JsonSerializer.Serialize(new { media_properties = new { media_url = call.RecordingUrl } });
+                await J(await http.PostAsync("https://intelligence.twilio.com/v2/Transcripts",
+                    new FormUrlEncodedContent(new Dictionary<string, string>
+                    {
+                        ["ServiceSid"] = settings.IntelligenceServiceSid,
+                        ["Channel"] = channel,
+                        ["CustomerKey"] = customerKey,
+                    }), ct));
+                return Ok(new { status = "processing", text = (string?)null, message = "Transcription started. Check again in a minute." });
+            }
+
+            if (tStatus == "failed" || tStatus == "canceled")
+                return Ok(new { status = "failed", text = (string?)null, message = "Transcription failed." });
+            if (tStatus != "completed")
+                return Ok(new { status = "processing", text = (string?)null, message = "Transcription in progress." });
+
+            var sentences = await J(await http.GetAsync($"https://intelligence.twilio.com/v2/Transcripts/{tSid}/Sentences", ct));
+            var lines = sentences.GetProperty("sentences").EnumerateArray()
+                .Select(s => s.GetProperty("transcript").GetString())
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .ToList();
+            var text = lines.Count == 0 ? "(No speech detected in this call.)" : string.Join("\n", lines);
+            call.Transcript = text;
+            await _context.SaveChangesAsync(ct);
+            return Ok(new { status = "completed", text, message = (string?)null });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Callyzer transcript failed for call {CallRecordId}", call.Id);
+            return Ok(new { status = "failed", text = (string?)null, message = "Could not fetch the transcript." });
+        }
+    }
+
+    /// <summary>True only for https URLs on callyzer.co, so this endpoint cannot be used to fetch arbitrary URLs.</summary>
+    internal static bool IsCallyzerMediaUrl(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u)
+        && u.Scheme == Uri.UriSchemeHttps
+        && (u.Host.Equals("callyzer.co", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".callyzer.co", StringComparison.OrdinalIgnoreCase));
+
+    private async Task<IActionResult> ProxyCallyzerRecording(int callRecordId, string? url, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return NotFound("No recording for this call. Call recording may be off on the rep's phone.");
+        if (!IsCallyzerMediaUrl(url))
+            return NotFound("The recording link for this call is not a Callyzer link.");
+
+        try
+        {
+            var client = _httpClientFactory.CreateClient("CallyzerRecordings");
+            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("Failed to fetch Callyzer recording for call {CallRecordId}: {Status}", callRecordId, response.StatusCode);
+                return StatusCode(502, "Failed to retrieve recording from Callyzer.");
+            }
+            var audio = await response.Content.ReadAsByteArrayAsync(ct);
+            var contentType = response.Content.Headers.ContentType?.MediaType;
+            if (string.IsNullOrWhiteSpace(contentType) || !contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+                contentType = url.EndsWith(".m4a", StringComparison.OrdinalIgnoreCase) ? "audio/mp4"
+                    : url.EndsWith(".amr", StringComparison.OrdinalIgnoreCase) ? "audio/amr"
+                    : url.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) ? "audio/wav" : "audio/mpeg";
+            var ext = Path.GetExtension(new Uri(url).AbsolutePath);
+            Response.Headers["Content-Disposition"] = $"inline; filename=\"call-{callRecordId}{(string.IsNullOrEmpty(ext) ? ".mp3" : ext)}\"";
+            return File(audio, contentType, enableRangeProcessing: true);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error fetching Callyzer recording for call {CallRecordId}", callRecordId);
+            return StatusCode(500, "Failed to retrieve recording.");
+        }
+    }
+
+    /// <summary>
     /// GET /api/voice/recordings/{callRecordId}/transcript
     /// Returns the transcript of the call (Twilio Voice Intelligence). The first request starts the transcription;
     /// later requests return status "processing" until it is ready, then the text (which is saved on the call record).
@@ -158,6 +271,9 @@ public class RecordingPlaybackController : ControllerBase
 
         if (!string.IsNullOrWhiteSpace(call.Transcript))
             return Ok(new { status = "completed", text = call.Transcript, message = (string?)null });
+
+        if (call.Provider == backend.Services.Callyzer.CallyzerIngestionService.ProviderName)
+            return await CallyzerTranscript(call, settings, ct);
 
         TwilioClient.Init(settings.AccountSid, settings.AuthToken);
         string? recordingSid = null;
