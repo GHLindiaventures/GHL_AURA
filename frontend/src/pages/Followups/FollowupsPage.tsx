@@ -2115,6 +2115,23 @@ export const FollowupsPage: React.FC = () => {
                         {f.contactName}
                       </span>
 
+                      {(f.notes || '').startsWith('[Reinvestment]') && (
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: '2px 6px',
+                            borderRadius: 6,
+                            background: 'rgba(245, 158, 11, 0.18)',
+                            color: '#d97706',
+                            border: '1px solid rgba(245, 158, 11, 0.4)',
+                          }}
+                          title="Existing investor who enquired again - assigned to you by the admin"
+                        >
+                          Reinvestment
+                        </span>
+                      )}
+
                       {f.handedOverFromName && (
                         <span
                           style={{

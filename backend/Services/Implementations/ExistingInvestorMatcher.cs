@@ -36,6 +36,9 @@ public class ExistingInvestorMatch
 public interface IExistingInvestorMatcher
 {
     Task<ExistingInvestorMatch> FindAsync(int companyId, string? phone, string? email, string? pan = null, CancellationToken ct = default);
+
+    /// <summary>Why this user cannot take new work today (inactive / on leave / covered by someone), or null when available.</summary>
+    Task<string?> GetUnavailableReasonAsync(int companyId, int userId, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -184,6 +187,13 @@ public class ExistingInvestorMatcher : IExistingInvestorMatcher
 
         result.Summary = BuildSummary(result);
         return result;
+    }
+
+    public async Task<string?> GetUnavailableReasonAsync(int companyId, int userId, CancellationToken ct = default)
+    {
+        var status = await _db.Users.AsNoTracking().Where(u => u.Id == userId && u.CompanyId == companyId).Select(u => (UserStatus?)u.Status).FirstOrDefaultAsync(ct);
+        if (status == null) return "User not found";
+        return await UnavailableReasonAsync(companyId, userId, status.Value, ct);
     }
 
     private async Task<string?> UnavailableReasonAsync(int companyId, int userId, UserStatus status, CancellationToken ct)

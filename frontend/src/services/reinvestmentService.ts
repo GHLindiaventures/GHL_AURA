@@ -27,7 +27,73 @@ export interface ReinvestmentEnquiryInput {
   source?: 'Website' | 'Meta Ads' | 'Walk-in' | 'Manual';
 }
 
+export interface ReinvestmentRequestItem {
+  id: number;
+  source: string;
+  name: string;
+  phone?: string | null;
+  email?: string | null;
+  city?: string | null;
+  investmentAmount?: string | null;
+  message?: string | null;
+  enquiryCount: number;
+  lastEnquiryAt: string;
+  createdAt: string;
+  matchKind: string;
+  matchConfidence: string;
+  matchedBy: string[];
+  investorId?: number | null;
+  kycId?: number | null;
+  customerId?: number | null;
+  previousIrmId?: number | null;
+  previousIrmName?: string | null;
+  status: 'Pending' | 'Assigned' | 'Dismissed' | 'Merged';
+  assignedIrmId?: number | null;
+  decidedAt?: string | null;
+}
+
+export interface IrmOption {
+  id: number;
+  name: string;
+  openLeads: number;
+  pendingFollowups: number;
+  unavailableReason?: string | null;
+}
+
+export interface ActionResult { success: boolean; message?: string }
+
+const act = async (path: string, body: unknown): Promise<ActionResult> => {
+  try {
+    const res = await apiClient.post<any>(path, body);
+    return { success: Boolean(res?.success), message: res?.message };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Something went wrong.' };
+  }
+};
+
 export const reinvestmentService = {
+  async listRequests(status: string = 'Pending'): Promise<ReinvestmentRequestItem[]> {
+    const res = await apiClient.get<any>(`/reinvestment/requests?status=${encodeURIComponent(status)}`);
+    return res?.success ? (res.data as ReinvestmentRequestItem[]) : [];
+  },
+
+  async listIrms(): Promise<IrmOption[]> {
+    const res = await apiClient.get<any>('/reinvestment/irms');
+    return res?.success ? (res.data as IrmOption[]) : [];
+  },
+
+  assign(id: number, irmId: number, transferInvestor: boolean, note?: string): Promise<ActionResult> {
+    return act(`/reinvestment/requests/${id}/assign`, { irmId, transferInvestor, note });
+  },
+
+  notAMatch(id: number, note?: string): Promise<ActionResult> {
+    return act(`/reinvestment/requests/${id}/not-a-match`, { note });
+  },
+
+  dismiss(id: number, note?: string): Promise<ActionResult> {
+    return act(`/reinvestment/requests/${id}/dismiss`, { note });
+  },
+
   /** Is this phone / e-mail already an investor, a KYC in progress or a customer? Never throws. */
   async check(phone?: string, email?: string, pan?: string): Promise<ExistingContactMatch | null> {
     try {

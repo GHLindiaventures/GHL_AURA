@@ -167,6 +167,7 @@ const AllLeadsPage = lazyNamed(() => import('./pages/Irm/AllLeadsPage'), 'AllLea
 // Company Admin
 const CompanyUsersPage = lazyNamed(() => import('./pages/Company/CompanyUsersPage'), 'CompanyUsersPage');
 const CompanyDocumentsPage = lazyNamed(() => import('./pages/Company/CompanyDocumentsPage'), 'CompanyDocumentsPage');
+const ReinvestmentRequestsPage = lazyNamed(() => import('./pages/ReinvestmentRequests/ReinvestmentRequestsPage'), 'ReinvestmentRequestsPage');
 const LeaveRequestsPage = lazyNamed(() => import('./pages/Company/LeaveRequestsPage'), 'LeaveRequestsPage');
 const WorkHandoverPage = lazyNamed(() => import('./pages/Company/WorkHandoverPage'), 'WorkHandoverPage');
 const CompanySettingsPage = lazyNamed(() => import('./pages/Company/CompanySettingsPage'), 'CompanySettingsPage');
@@ -949,6 +950,14 @@ export const App: React.FC = () => {
         ) : currentRoute === 'company-users' ? (
           <ProtectedRoute permission={PERMISSIONS.USERS_VIEW}>
             <CompanyUsersPage />
+          </ProtectedRoute>
+        ) : currentRoute === 'reinvestment-requests' ? (
+          <ProtectedRoute permission={PERMISSIONS.LEADS_VIEW}>
+            {isLeadAdmin ? (
+              <ReinvestmentRequestsPage />
+            ) : (
+              <RouteStatusView kind="forbidden" onBack={goDashboard} />
+            )}
           </ProtectedRoute>
         ) : currentRoute === 'leave-requests' ? (
           <ProtectedRoute permission={PERMISSIONS.LEAVE_REQUESTS_VIEW}>
