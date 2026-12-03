@@ -24,6 +24,8 @@ public static class ServiceExtensions
         services.AddHttpClient("TwilioRecordings");
         services.AddHttpClient("TwilioApi", c => c.Timeout = TimeSpan.FromSeconds(20));
         services.AddScoped<backend.Services.Implementations.ITwilioMessagingService, backend.Services.Implementations.TwilioMessagingService>();
+        services.AddScoped<backend.Services.Implementations.IExistingInvestorMatcher, backend.Services.Implementations.ExistingInvestorMatcher>();
+        services.AddScoped<backend.Services.Implementations.IReinvestmentRequestService, backend.Services.Implementations.ReinvestmentRequestService>();
 
         // Fails fast when no connection string is configured. In-memory is used ONLY when explicitly requested.
         var (useInMemory, connectionString) = ResolveDatabaseConfiguration(configuration);

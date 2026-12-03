@@ -54,6 +54,7 @@ import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 import './LeadsPage.css';
 import { CollapsibleCard, DrawerSectionControls } from '../../components/common/CollapsibleCard';
 import { LeadNotesTimeline } from '../../components/common/LeadNotesTimeline';
+import { reinvestmentService, type ExistingContactMatch } from '../../services/reinvestmentService';
 
 export const normalizePhone = (phone?: string): string | null => {
   if (!phone) return null;
@@ -561,6 +562,11 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
     if (!assignTargetTouched && salesAgents.length === 0 && irmAgents.length > 0) setAssignTarget('irm');
   }, [assignTargetTouched, salesAgents.length, irmAgents.length]);
 
+  // "Add lead": is this phone / e-mail already an investor, a KYC in progress or a customer?
+  const [existingContact, setExistingContact] = useState<ExistingContactMatch | null>(null);
+  const [existingDismissedFor, setExistingDismissedFor] = useState('');
+  const [isSendingReinvestment, setIsSendingReinvestment] = useState(false);
+
   const switchAssignTarget = (target: 'sales' | 'irm') => {
     setAssignTargetTouched(true);
     if (target === assignTarget) return;
@@ -817,6 +823,42 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
 
     return true;
   });
+
+  const isCreatingLead = isEditDrawerOpen && !(formData.id && leads.some(l => l.id === formData.id));
+  const existingKey = `${(formData.phone || '').replace(/\D/g, '').slice(-10)}|${(formData.email || '').trim().toLowerCase()}`;
+
+  useEffect(() => {
+    if (!isCreatingLead) { setExistingContact(null); return; }
+    const phoneDigits = (formData.phone || '').replace(/\D/g, '');
+    const email = (formData.email || '').trim();
+    const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    if (phoneDigits.length < 10 && !validEmail) { setExistingContact(null); return; }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      reinvestmentService.check(phoneDigits.length >= 10 ? formData.phone : undefined, validEmail ? email : undefined).then(m => {
+        if (!cancelled) setExistingContact(m);
+      });
+    }, 600);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCreatingLead, existingKey]);
+
+  const handleSendToReinvestment = async () => {
+    if (!existingContact) return;
+    if (!(formData.name || '').trim()) { showToast('Enter the name first.'); return; }
+    setIsSendingReinvestment(true);
+    const res = await reinvestmentService.createRequest({
+      name: (formData.name || '').trim(),
+      phone: formData.phone,
+      email: formData.email,
+      city: formData.location,
+      message: formData.notes,
+      source: 'Manual',
+    });
+    setIsSendingReinvestment(false);
+    showToast(res.success ? (res.message || 'Sent to the reinvestment requests.') : (res.message || 'Could not send the request.'));
+    if (res.success) { setExistingContact(null); setIsEditDrawerOpen(false); }
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -2348,6 +2390,23 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
               />
             </div>
           </div>
+
+          {existingContact && existingDismissedFor !== existingKey && (
+            <div role="alert" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: 8, padding: '12px 14px', marginBottom: 14 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>
+                This person is already in the system
+              </div>
+              <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>{existingContact.summary}</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                <button type="button" className="btn btn-primary btn-sm" disabled={isSendingReinvestment} onClick={handleSendToReinvestment}>
+                  {isSendingReinvestment ? 'Sending…' : 'Send to reinvestment requests'}
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExistingDismissedFor(existingKey)}>
+                  Continue as a new lead
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="lead-form-grid-2">
             <div className="form-group">

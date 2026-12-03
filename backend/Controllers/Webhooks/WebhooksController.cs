@@ -19,12 +19,15 @@ public class WebhooksController : ControllerBase
     private readonly ApplicationDbContext _context;
     private readonly ILogger<WebhooksController> _logger;
     private readonly IConfiguration _configuration;
+    private readonly backend.Services.Implementations.IReinvestmentRequestService _reinvestments;
 
-    public WebhooksController(ApplicationDbContext context, ILogger<WebhooksController> logger, IConfiguration configuration)
+    public WebhooksController(ApplicationDbContext context, ILogger<WebhooksController> logger, IConfiguration configuration,
+        backend.Services.Implementations.IReinvestmentRequestService reinvestments)
     {
         _context = context;
         _logger = logger;
         _configuration = configuration;
+        _reinvestments = reinvestments;
     }
 
     /// <summary>
@@ -74,6 +77,29 @@ public class WebhooksController : ControllerBase
         }
 
         var companyId = _configuration.GetValue<int?>("Webhooks:LeadCompanyId") ?? 1;
+
+        // Somebody the company already knows (investor, KYC in progress, customer) does not become a second lead:
+        // the enquiry waits as a reinvestment request for the admin to hand to an IRM.
+        var source = string.Equals(request.Source?.Trim(), "meta", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(request.Source?.Trim(), "meta ads", StringComparison.OrdinalIgnoreCase)
+            ? "Meta Ads" : "Website";
+        var known = await _reinvestments.RecordAsync(new backend.Services.Implementations.ReinvestmentEnquiry
+        {
+            CompanyId = companyId,
+            Source = source,
+            Name = name,
+            Phone = phone,
+            Email = email,
+            City = request.City,
+            InvestmentAmount = request.InvestmentAmount,
+            Message = request.Message,
+        }, ct);
+        if (known != null)
+        {
+            _logger.LogInformation("Enquiry from existing contact recorded as reinvestment request {RequestId} (new: {IsNew}, kind: {Kind}).",
+                known.Value.Request.Id, known.Value.IsNew, known.Value.Match.Kind);
+            return Ok(ApiResponse<string>.SuccessResult("reinvestment:" + known.Value.Request.Id, "Existing investor enquiry recorded."));
+        }
 
         // Dedupe by normalized phone / email within the company.
         var normPhone = ContactNormalizer.NormalizePhone(phone);
@@ -129,4 +155,6 @@ public class WebsiteLeadSubmissionDto
     public string InvestmentAmount { get; set; } = string.Empty;
     public string Message { get; set; } = string.Empty;
     public bool IsAccredited { get; set; }
+    /// <summary>Optional: "Meta Ads" when the form comes from a Meta lead ad (default Website).</summary>
+    public string? Source { get; set; }
 }

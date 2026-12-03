@@ -45,6 +45,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<SiteVisitPlot> SiteVisitPlots => Set<SiteVisitPlot>();
     public DbSet<SiteVisitHistory> SiteVisitHistory => Set<SiteVisitHistory>();
     public DbSet<MessageLog> MessageLogs => Set<MessageLog>();
+    public DbSet<ReinvestmentRequest> ReinvestmentRequests => Set<ReinvestmentRequest>();
     public DbSet<JaminPlotHold> JaminPlotHolds => Set<JaminPlotHold>();
     public DbSet<JaminPlotHoldEvent> JaminPlotHoldEvents => Set<JaminPlotHoldEvent>();
 
