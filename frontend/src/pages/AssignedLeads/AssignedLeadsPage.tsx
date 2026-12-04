@@ -360,7 +360,8 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
         markRouteSeen(tenantId, uid, 'assigned-leads', apiLeads, (l: any) => String(l.id || l.phone || l.name));
         setSelectedLead(prev => {
           if (!prev) return null;
-          return apiLeads.find((l: any) => l.id === prev.id) || null;
+          // keep the open drawer until the user closes it; a background refresh must not close it
+          return apiLeads.find((l: any) => l.id === prev.id) || prev;
         });
       } else {
         setLoadError(res.message || 'Failed to load assigned leads from server.');

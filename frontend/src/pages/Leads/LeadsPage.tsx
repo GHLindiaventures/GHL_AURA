@@ -646,15 +646,11 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
       const uid = user?.id ? String(user.id) : (user?.email ? user.email.toLowerCase().trim() : '');
       const tenantId = tenant?.id || tenant?.slug || 'ghl';
       markRouteSeen(tenantId, uid, 'leads', loadedLeads, (l: any) => String(l.id || l.phone || l.name));
+      // Background refreshes (every 15 s, on focus, on storage events) must never close the drawer the user is
+      // looking at: it stays open until the user closes it. Fresh data replaces the shown lead when it is still listed.
       setSelectedLead(prev => {
         if (!prev) return null;
-        const found = loadedLeads.find((l: any) => l.id === prev.id);
-        if (!found || MOVED_LEAD_STATUSES.includes(found.status) || isLeadInFollowupOrMoved(found) || found.status === 'Junk') {
-          setIsDetailDrawerOpen(false);
-          setIsEditDrawerOpen(false);
-          return null;
-        }
-        return found;
+        return loadedLeads.find((l: any) => l.id === prev.id) || prev;
       });
     } catch (err: any) {
       console.error('Failed to load leads from API', err);
