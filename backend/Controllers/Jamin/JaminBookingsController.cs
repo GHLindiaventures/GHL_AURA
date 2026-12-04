@@ -28,13 +28,35 @@ public class JaminBookingsController : JaminTenantControllerBase
     private readonly ApplicationDbContext _db;
     public JaminBookingsController(ApplicationDbContext db) => _db = db;
 
+    /// <summary>
+    /// Bookings the caller may see. Admins / managers see every Jamin booking. A sales executive sees a
+    /// booking only while its lead (or customer) is assigned to them right now: another agent's buyers,
+    /// amounts and contracts stay private, and a reassigned lead's bookings move with the lead.
+    /// (The FIRST role claim is the data-scoping role, see JwtService.)
+    /// </summary>
+    private IQueryable<JaminBooking> VisibleBookings()
+    {
+        var query = _db.JaminBookings.Where(b => b.CompanyId == JaminCompanyId);
+        var scopingRole = User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+        if (!string.Equals(scopingRole, "sales_executive", StringComparison.OrdinalIgnoreCase))
+            return query;
+
+        var idClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("userId")?.Value;
+        if (!int.TryParse(idClaim, out var userId) || userId <= 0)
+            return query.Where(_ => false);
+
+        return query.Where(b =>
+            (b.LeadId != null && _db.Leads.Any(l => l.Id == b.LeadId && l.AssignedAgentId == userId)) ||
+            (b.CustomerId != null && _db.Customers.Any(c => c.Id == b.CustomerId && c.AssignedAgentId == userId)));
+    }
+
     [HttpGet]
     public async Task<IActionResult> GetBookings([FromQuery] int? leadId, [FromQuery] int? customerId, CancellationToken ct)
     {
         try
         {
             var companyId = JaminCompanyId;
-            var query = _db.JaminBookings
+            var query = VisibleBookings()
                 .AsNoTracking()
                 .Include(b => b.Payments)
                 .Where(b => b.CompanyId == companyId);
@@ -57,7 +79,7 @@ public class JaminBookingsController : JaminTenantControllerBase
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetBooking(int id, CancellationToken ct)
     {
-        var booking = await _db.JaminBookings
+        var booking = await VisibleBookings()
             .AsNoTracking()
             .Include(b => b.Payments)
             .FirstOrDefaultAsync(b => b.Id == id && b.CompanyId == JaminCompanyId, ct);
@@ -299,7 +321,7 @@ public class JaminBookingsController : JaminTenantControllerBase
             _db.ChangeTracker.Clear();
             await using var transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
 
-            var booking = await _db.JaminBookings
+            var booking = await VisibleBookings()
                 .Include(b => b.Payments)
                 .FirstOrDefaultAsync(b => b.Id == id && b.CompanyId == companyId, ct);
 
@@ -461,7 +483,7 @@ public class JaminBookingsController : JaminTenantControllerBase
         if (dto.Amount <= 0)
             return BadRequest(ApiResponse<JaminBookingResponseDto>.FailureResult("Payment amount must be greater than zero."));
 
-        var booking = await _db.JaminBookings
+        var booking = await VisibleBookings()
             .Include(b => b.Payments)
             .FirstOrDefaultAsync(b => b.Id == id && b.CompanyId == companyId, ct);
 
@@ -534,7 +556,7 @@ public class JaminBookingsController : JaminTenantControllerBase
         if (normalizedStatus is "Cancelled")
             return BadRequest(ApiResponse<JaminBookingResponseDto>.FailureResult("Use POST /api/jamin/bookings/{id}/cancel to cancel a booking (refund rules apply)."));
 
-        var booking = await _db.JaminBookings
+        var booking = await VisibleBookings()
             .Include(b => b.Payments)
             .FirstOrDefaultAsync(b => b.Id == id && b.CompanyId == JaminCompanyId, ct);
 
@@ -598,7 +620,7 @@ public class JaminBookingsController : JaminTenantControllerBase
             _db.ChangeTracker.Clear();
             await using var transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
 
-            var booking = await _db.JaminBookings
+            var booking = await VisibleBookings()
                 .Include(b => b.Payments)
                 .FirstOrDefaultAsync(b => b.Id == id && b.CompanyId == companyId, ct);
 
