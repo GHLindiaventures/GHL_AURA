@@ -52,6 +52,7 @@ import { isJaminAdminUser } from '../../utils/tenantRoles';
 import './FollowupsPage.css';
 import '../Leads/LeadsPage.css';
 import { CollapsibleCard, DrawerSectionControls } from '../../components/common/CollapsibleCard';
+import { ManualStatusUpdate } from '../../components/common/ManualStatusUpdate';
 import { LeadNotesTimeline } from '../../components/common/LeadNotesTimeline';
 
 export const getFollowupSortTimestamp = (f: Followup): number => {
@@ -2510,6 +2511,9 @@ export const FollowupsPage: React.FC = () => {
 
             return (
               <div className="followup-drawer-body">
+                {matchingLead && (
+                  <ManualStatusUpdate lead={matchingLead} onUpdated={() => { setDrawerFollowup(null); void loadData(); }} />
+                )}
                 <DrawerSectionControls />
                 {/* Prominent Admin Representative Attribution Card */}
                 {isAdmin && (
@@ -2955,7 +2959,6 @@ export const FollowupsPage: React.FC = () => {
                   tenantName={tenant?.name}
                   calls={callsList}
                   lead={matchingLead}
-                  onStatusUpdated={() => { setDrawerFollowup(null); void loadData(); }}
                   onCall={canPlaceCalls(user) ? () =>
                     initiateCall(
                       drawerFollowup.contactName,
