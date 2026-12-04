@@ -269,6 +269,8 @@ public class FollowupService : IFollowupService
 
             var staleFollowups = pendingEntities.Where(f =>
             {
+                // An admin-assigned reinvestment enquiry is meant for a contact who is already an investor / in KYC.
+                if (f.Notes != null && f.Notes.StartsWith("[Reinvestment]", StringComparison.Ordinal)) return false;
                 if (!string.IsNullOrEmpty(f.ContactId) && promotedContactIds.Contains(f.ContactId)) return true;
                 var fp10 = !string.IsNullOrEmpty(f.ContactPhone) && f.ContactPhone.Length >= 10 ? f.ContactPhone[^10..] : f.ContactPhone ?? "";
                 if (!string.IsNullOrEmpty(fp10) && promotedPhones.Contains(fp10)) return true;
