@@ -1349,9 +1349,13 @@ export const FollowupsPage: React.FC = () => {
       const fId = f.contactId ? String(f.contactId) : '';
 
       // Stage isolation: if this contact has moved to KYC, Opportunities, Converted, etc., NEVER show in Follow-up
-      if (fId && advancedContactIds.has(fId)) return false;
-      if (fPhone && advancedContactPhones.has(fPhone)) return false;
-      if (fName && advancedContactNames.has(fName)) return false;
+      // ...except an existing investor's reinvestment enquiry the admin has assigned to this IRM
+      const isReinvestmentTask = (f.notes || '').startsWith('[Reinvestment]');
+      if (!isReinvestmentTask) {
+        if (fId && advancedContactIds.has(fId)) return false;
+        if (fPhone && advancedContactPhones.has(fPhone)) return false;
+        if (fName && advancedContactNames.has(fName)) return false;
+      }
 
       const matchingLead = allLeads.find(l => {
         const idMatch = f.contactId && String(f.contactId) === String(l.id);
@@ -1359,7 +1363,7 @@ export const FollowupsPage: React.FC = () => {
         return idMatch || Boolean(fPhone && lPhone && fPhone === lPhone);
       });
 
-      if (matchingLead) {
+      if (matchingLead && !isReinvestmentTask) {
         const mlStatus = (matchingLead.status || '').toLowerCase();
         if (mlStatus === 'qualified' || mlStatus === 'converted' || mlStatus === 'not interested' || mlStatus === 'junk') {
           return false;
