@@ -478,29 +478,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // Another tab logged out -> Log out this tab cleanly
           logout();
         } else if (e.newValue !== sessionStorage.getItem('nexus_auth_token')) {
-          // Another tab changed active session
+          // Another tab signed in (maybe as a different user / company). This tab now sends that token,
+          // so its user and company must be the token's. They are NOT read from localStorage here: the
+          // other tab writes the token first and its user / company only after it re-renders, so the
+          // cached values still belong to the previous account. (A Jamin admin tab kept showing Jamin
+          // while sending a GHL admin's token, and a "Jamin" sales user was created in GHL.)
+          // Ask the server who this token belongs to instead.
           sessionStorage.setItem('nexus_auth_token', e.newValue);
-          const rawUser = localStorage.getItem('nexus_current_user');
-          if (rawUser) {
-            try {
-              const raw = JSON.parse(rawUser);
-              const u = raw?.user && (raw.user.id || raw.user.email) ? raw.user : raw;
-              if (u) {
-                if (u.role?.code && SYSTEM_ROLES[u.role.code]) {
-                  if (!u.role.permissions || u.role.permissions.length === 0) {
-                    u.role.permissions = [...(SYSTEM_ROLES[u.role.code].permissions || [])];
-                  }
-                }
-                setUser(u);
-              }
-            } catch { }
-          }
-          const rawTenant = localStorage.getItem('nexus_current_tenant');
-          if (rawTenant) {
-            try {
-              setTenant(JSON.parse(rawTenant));
-            } catch { }
-          }
+          revalidateSession(true);
         }
       } else if (e.key === 'nexus_account_suspended' && e.newValue) {
         try {
