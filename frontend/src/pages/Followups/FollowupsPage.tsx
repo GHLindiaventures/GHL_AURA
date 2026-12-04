@@ -2955,6 +2955,7 @@ export const FollowupsPage: React.FC = () => {
                   tenantName={tenant?.name}
                   calls={callsList}
                   lead={matchingLead}
+                  onStatusUpdated={() => { setDrawerFollowup(null); void loadData(); }}
                   onCall={canPlaceCalls(user) ? () =>
                     initiateCall(
                       drawerFollowup.contactName,

@@ -18,6 +18,7 @@ import { useAuth } from '../../context/AuthContext';
 import { StatusChip } from './StatusChip';
 import { CollapsibleCard } from './CollapsibleCard';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
+import { ManualStatusUpdate } from './ManualStatusUpdate';
 
 interface LeadDetailDrawerContentProps {
   /** The contact's display name */
@@ -53,6 +54,8 @@ interface LeadDetailDrawerContentProps {
   calls?: CallRecord[];
   /** Optional — explicitly provided lead entity */
   lead?: Lead | null;
+  /** When provided, shows "Update status (no call)" for sales agents / IRMs and calls this after a save. */
+  onStatusUpdated?: (lead: Lead) => void;
 }
 
 export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = ({
@@ -68,6 +71,7 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
   sectionsOnly,
   calls,
   lead,
+  onStatusUpdated,
 }) => {
   const { user, tenant } = useAuth();
   const isJamin = tenant?.slug === 'jamin';
@@ -210,6 +214,10 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+
+      {onStatusUpdated && selectedLead && (
+        <ManualStatusUpdate lead={selectedLead} onUpdated={onStatusUpdated} />
+      )}
 
       {/* ── Activity Summary Badge ───────────────────────────────────────────── */}
       {(!sectionsOnly || sectionsOnly.includes('summary')) && (

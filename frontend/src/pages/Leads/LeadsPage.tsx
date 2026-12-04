@@ -2339,6 +2339,8 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                 contactType="lead"
                 tenantId={tenant?.id}
                 tenantName={tenant?.name}
+                lead={selectedLead}
+                onStatusUpdated={() => { void loadData(); }}
                 onCall={canPlaceCalls(user) ? () => initiateCall(selectedLead.name, selectedLead.phone, 'lead', selectedLead.id, undefined, isIrm ? 'my_leads' : undefined) : undefined}
                 sectionsOnly={['callRecordings']}
               />
