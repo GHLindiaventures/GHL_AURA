@@ -551,8 +551,8 @@ export const TenantSupportPage: React.FC = () => {
             </div>
 
             {/* Post Follow-up Message */}
-            <form onSubmit={handleAddNote} className="note-input-wrap">
-              <label style={{ fontSize: '12px', fontWeight: 600, color: '#cbd5e1' }}>
+            <form onSubmit={handleAddNote} className="note-input-wrap support-form">
+              <label className="form-label">
                 Add Additional Details / Diagnostic Comment to Operations
               </label>
               <div style={{ display: 'flex', gap: '10px' }}>
@@ -587,7 +587,7 @@ export const TenantSupportPage: React.FC = () => {
           title="🎫 Raise Technical Support Ticket"
           size="md"
         >
-          <form onSubmit={handleCreateTicketSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <form onSubmit={handleCreateTicketSubmit} className="support-form support-create-form">
             <div className="form-group">
               <label className="form-label required">Issue Title / Subject</label>
               <input
