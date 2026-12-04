@@ -125,12 +125,32 @@ export const ManualStatusUpdate: React.FC<Props> = ({ lead, onUpdated }) => {
 
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <button type="button" className="btn btn-outline btn-sm" onClick={() => { setDone(''); setOpen(true); }}>
-          <ClipboardCheck size={13} /> Update status (no call)
+      <div
+        style={{
+          flex: '0 0 auto',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          flexWrap: 'wrap',
+          padding: '14px 16px',
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border-base)',
+          borderLeft: '4px solid var(--primary-600, #dc2626)',
+          borderRadius: 'var(--radius-lg, 12px)',
+          boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-secondary)' }}>
+            Lead status
+          </div>
+          <div style={{ fontSize: 15, fontWeight: 800, marginTop: 2 }}>{lead.status || 'New'}</div>
+          {done && <div role="status" style={{ fontSize: 12, color: '#059669', marginTop: 2 }}>{done}</div>}
+        </div>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => { setDone(''); setOpen(true); }}>
+          <ClipboardCheck size={14} /> Update status (no call)
         </button>
-        {lead.status && <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Current: <strong>{lead.status}</strong></span>}
-        {done && <span role="status" style={{ fontSize: 12, color: '#059669' }}>{done}</span>}
       </div>
 
       {open && (

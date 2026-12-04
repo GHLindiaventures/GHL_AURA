@@ -21,6 +21,7 @@ import { filterScopedLeads, getLeadCallTimelineEvents, reengageLead, renderLeadN
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
 import { markRouteSeen } from '../../components/layout/Sidebar';
 import './NotInterestedPage.css';
+import { formatDateTimeTz } from '../../utils/dateUtils';
 
 export const NotInterestedPage: React.FC = () => {
   const { tenant, user } = useAuth();
@@ -223,7 +224,7 @@ export const NotInterestedPage: React.FC = () => {
         title={selectedLead?.name || 'Lead Details'}
         subtitle={isGhlSalesExec
           ? `Phone: ${selectedLead?.phone || '—'} • ${tenant?.name}`
-          : `Not Interested • Added on ${selectedLead?.createdAt}`
+          : `Not Interested • Added on ${formatDateTimeTz(selectedLead?.createdAt, tenant?.timezone)}`
         }
         width={isGhlSalesExec ? 600 : 500}
       >

@@ -44,7 +44,7 @@ import { DocumentList } from '../../components/common/DocumentList';
 import { Modal } from '../../components/common/Modal';
 import { Timeline, TimelineEvent } from '../../components/common/Timeline';
 import { ErrorAlertBanner } from '../../components/common/ErrorAlertBanner';
-import { formatSmartScheduleDate } from '../../utils/dateUtils';
+import { formatSmartScheduleDate, formatDateTimeTz } from '../../utils/dateUtils';
 import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 
 import './CustomersPage.css';
@@ -1457,7 +1457,7 @@ export const CustomersPage: React.FC = () => {
                         <span className="customer-profile-label">
                           {selectedCustomer.isLeadRecord ? 'Interested Lead Since:' : 'Customer Since:'}
                         </span>
-                        <div className="customer-profile-val">{selectedCustomer.createdAt}</div>
+                        <div className="customer-profile-val">{formatDateTimeTz(selectedCustomer.createdAt, tenant?.timezone)}</div>
                       </div>
                       <div>
                         <span className="customer-profile-label">Last Contacted:</span>

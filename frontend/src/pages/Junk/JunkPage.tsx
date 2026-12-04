@@ -16,6 +16,7 @@ import { filterScopedLeads, getLeadCallTimelineEvents, reengageLead, renderLeadN
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
 import { markRouteSeen } from '../../components/layout/Sidebar';
 import './JunkPage.css';
+import { formatDateTimeTz } from '../../utils/dateUtils';
 
 export const JunkPage: React.FC = () => {
   const { tenant, user } = useAuth();
@@ -212,7 +213,7 @@ export const JunkPage: React.FC = () => {
         title={selectedLead?.name || 'Lead Details'}
         subtitle={isGhlSalesExec
           ? `Phone: ${selectedLead?.phone || '—'} • ${tenant?.name}`
-          : `Junk Lead • Added on ${selectedLead?.createdAt}`
+          : `Junk Lead • Added on ${formatDateTimeTz(selectedLead?.createdAt, tenant?.timezone)}`
         }
         width={isGhlSalesExec ? 600 : 500}
       >

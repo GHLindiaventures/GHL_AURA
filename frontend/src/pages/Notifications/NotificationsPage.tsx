@@ -19,6 +19,7 @@ import { useToast } from '../../context/ToastContext';
 import { Modal } from '../../components/common/Modal';
 import { notificationService, SentBroadcastDto } from '../../services/notificationService';
 import { apiClient, ApiResponse } from '../../services/apiClient';
+import { formatDateTimeTz } from '../../utils/dateUtils';
 import './NotificationsPage.css';
 
 interface NotificationsPageProps {
@@ -172,7 +173,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
         type: (b.type as NotificationItem['type']) || 'alert',
         title: b.title,
         message: b.message,
-        timestamp: new Date(b.createdAt).toLocaleString(),
+        timestamp: formatDateTimeTz(b.createdAt, tenant?.timezone),
         read: true,
         link: b.link || undefined,
         targetUserName: `${b.target} (${b.recipients} recipients)`,

@@ -55,6 +55,8 @@ import './LeadsPage.css';
 import { CollapsibleCard, DrawerSectionControls } from '../../components/common/CollapsibleCard';
 import { LeadNotesTimeline } from '../../components/common/LeadNotesTimeline';
 import { reinvestmentService, type ExistingContactMatch } from '../../services/reinvestmentService';
+import { formatDateTimeTz } from '../../utils/dateUtils';
+import { ManualStatusUpdate } from '../../components/common/ManualStatusUpdate';
 
 export const normalizePhone = (phone?: string): string | null => {
   if (!phone) return null;
@@ -2128,7 +2130,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
         isOpen={isDetailDrawerOpen && !!selectedLead}
         onClose={() => setIsDetailDrawerOpen(false)}
         title={selectedLead?.name || 'Lead Overview'}
-        subtitle={`${selectedLead?.phone} • Created on ${selectedLead?.createdAt}`}
+        subtitle={`${selectedLead?.phone} • Created on ${formatDateTimeTz(selectedLead?.createdAt, tenant?.timezone)}`}
         width={580}
         footer={
           <>
@@ -2180,6 +2182,7 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
 
           return (
             <>
+              <ManualStatusUpdate lead={selectedLead} onUpdated={() => { void loadData(); }} />
               <DrawerSectionControls />
               {/* ── Quick Info Banner (Assigned Agent) — only shown when lead has a real assignment (1.4) ── */}
               {hasRealAssignment(selectedLead) && (
@@ -2340,7 +2343,6 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
                 tenantId={tenant?.id}
                 tenantName={tenant?.name}
                 lead={selectedLead}
-                onStatusUpdated={() => { void loadData(); }}
                 onCall={canPlaceCalls(user) ? () => initiateCall(selectedLead.name, selectedLead.phone, 'lead', selectedLead.id, undefined, isIrm ? 'my_leads' : undefined) : undefined}
                 sectionsOnly={['callRecordings']}
               />

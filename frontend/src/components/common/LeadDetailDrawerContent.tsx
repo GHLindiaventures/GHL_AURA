@@ -18,6 +18,7 @@ import { useAuth } from '../../context/AuthContext';
 import { StatusChip } from './StatusChip';
 import { CollapsibleCard } from './CollapsibleCard';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
+import { formatDateTimeTz } from '../../utils/dateUtils';
 import { ManualStatusUpdate } from './ManualStatusUpdate';
 
 interface LeadDetailDrawerContentProps {
@@ -303,7 +304,7 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
             {selectedLead.createdAt && (
               <div>
                 <span style={{ color: 'var(--text-secondary)', fontSize: 11, fontWeight: 600 }}>INTAKE DATE</span>
-                <div style={{ fontWeight: 600 }}>{selectedLead.createdAt}</div>
+                <div style={{ fontWeight: 600 }}>{formatDateTimeTz(selectedLead.createdAt, tenant?.timezone)}</div>
               </div>
             )}
             {(selectedLead as any).preferredLanguage && (
@@ -509,7 +510,7 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
                         }}
                       >
                         <Clock size={11} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
-                        {item.scheduledAt}
+                        {formatDateTimeTz(item.scheduledAt, tenant?.timezone)}
                       </span>
                       <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                         Consultant: <strong>{item.consultantName}</strong>
@@ -598,7 +599,7 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
                       >
                         {c.direction === 'inbound' ? '↙ Inbound' : '↗ Outbound'}
                       </span>
-                      <span style={{ fontSize: 12, fontWeight: 600 }}>{c.timestamp}</span>
+                      <span style={{ fontSize: 12, fontWeight: 600 }}>{formatDateTimeTz(c.timestamp, tenant?.timezone)}</span>
                       <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>• {formatDuration(c.duration)}</span>
                       <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>• Agent: <strong>{c.agentName || 'Unknown'}</strong></span>
                     </div>

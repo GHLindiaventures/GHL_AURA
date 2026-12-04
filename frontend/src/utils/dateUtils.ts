@@ -122,3 +122,55 @@ export function getPresetDates(preset: string): { from: string; to: string } {
       return { from: '', to: '' };
   }
 }
+
+const ZONE_ABBREVIATIONS: Record<string, string> = {
+  'Asia/Kolkata': 'IST',
+  'Asia/Calcutta': 'IST',
+  'UTC': 'UTC',
+  'Etc/UTC': 'UTC',
+};
+
+/** The company's time zone as an IANA id. The tenant setting is free text such as "Asia/Kolkata (IST)". */
+export function resolveTimeZone(tenantTimezone?: string | null): string {
+  const raw = (tenantTimezone || '').trim();
+  const candidates: string[] = [];
+  const iana = raw.match(/[A-Za-z]+(?:\/[A-Za-z_+\-0-9]+)+/);
+  if (iana) candidates.push(iana[0]);
+  if (/\bIST\b/i.test(raw)) candidates.push('Asia/Kolkata');
+  if (/\bUTC\b|\bGMT\b/i.test(raw)) candidates.push('UTC');
+  candidates.push('Asia/Kolkata');
+  for (const c of candidates) {
+    try { new Intl.DateTimeFormat('en-GB', { timeZone: c }); return c; } catch { /* try the next one */ }
+  }
+  return 'Asia/Kolkata';
+}
+
+/**
+ * Turns an ISO timestamp (UTC from the server) into "01 Dec 2026, 1:29 PM IST" in the company's time zone.
+ * A value that is not a date (for example "Today" or an already formatted string) is returned unchanged.
+ */
+export function formatDateTimeTz(value?: string | Date | null, tenantTimezone?: string | null): string {
+  if (!value) return '';
+  let d: Date;
+  if (value instanceof Date) {
+    d = value;
+  } else {
+    const s = String(value).trim();
+    // The server stores UTC; an ISO value without a zone is UTC, not local time.
+    const naiveIso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s);
+    d = new Date(naiveIso ? s + 'Z' : s);
+  }
+  if (Number.isNaN(d.getTime())) return String(value);
+  const timeZone = resolveTimeZone(tenantTimezone);
+  const text = new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', hour12: true, timeZone,
+  }).format(d);
+  let zone = ZONE_ABBREVIATIONS[timeZone];
+  if (!zone) {
+    try {
+      zone = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'short' }).formatToParts(d).find(p => p.type === 'timeZoneName')?.value || timeZone;
+    } catch { zone = timeZone; }
+  }
+  return `${text.replace(/\b(am|pm)\b/, m => m.toUpperCase())} ${zone}`;
+}

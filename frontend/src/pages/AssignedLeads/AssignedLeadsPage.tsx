@@ -25,7 +25,7 @@ import { FilterBar } from '../../components/common/FilterBar';
 import { Drawer } from '../../components/common/Drawer';
 import { Modal } from '../../components/common/Modal';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
-import { formatDateYMD, getPresetDates } from '../../utils/dateUtils';
+import { formatDateYMD, getPresetDates, formatDateTimeTz } from '../../utils/dateUtils';
 import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 import { isJaminAdminUser } from '../../utils/tenantRoles';
 import './AssignedLeadsPage.css';
@@ -975,7 +975,7 @@ export const AssignedLeadsPage: React.FC<AssignedLeadsPageProps> = ({ onNavigate
         isOpen={isDetailDrawerOpen && !!selectedLead}
         onClose={() => setIsDetailDrawerOpen(false)}
         title={selectedLead?.name || 'Lead Overview'}
-        subtitle={`${selectedLead?.phone} • Created on ${selectedLead?.createdAt}`}
+        subtitle={`${selectedLead?.phone} • Created on ${formatDateTimeTz(selectedLead?.createdAt, tenant?.timezone)}`}
         width={580}
         footer={
           <>
