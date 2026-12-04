@@ -27,6 +27,14 @@ public class AdminUsersController : ControllerBase
             return companyId;
         }
 
+        // Every company user's token carries its company (above). Only a super admin (no company of its own)
+        // may pick the company from the request, so one organisation's users can never be read or written
+        // by another organisation's account.
+        if (!User.IsInRole("super_admin"))
+        {
+            return 0;
+        }
+
         if (explicitCompanyId.HasValue && explicitCompanyId.Value > 0)
         {
             return explicitCompanyId.Value;
@@ -45,13 +53,8 @@ public class AdminUsersController : ControllerBase
             if (headerVal == "jamin" || headerVal == "t-jamin-02" || headerVal == "2") return 2;
         }
 
-        var role = User.FindFirst(ClaimTypes.Role)?.Value;
-        if (role == "super_admin")
-        {
-            return 1;
-        }
+        return 1; // super admin with no company chosen
 
-        return 0;
     }
 
     [HttpGet]
