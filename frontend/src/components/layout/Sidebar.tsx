@@ -1430,7 +1430,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentRoute, onNavigate }) =>
         { id: 'opportunities', label: 'Opportunities', icon: <Briefcase size={18} />, feature: FEATURES.INVESTMENT_OPPORTUNITIES, permission: PERMISSIONS.OPPORTUNITIES_VIEW, badge: getBadge('opportunities', opportunitiesCount) },
         { id: 'investors', label: 'Investors 360', icon: <TrendingUp size={18} />, feature: FEATURES.INVESTORS, permission: PERMISSIONS.INVESTORS_VIEW, badge: getBadge('investors', investorsCount) },
         ...(isGhlAdmin ? [
-          { id: 'reinvestment-requests', label: 'Reinvestment Requests', icon: <Repeat size={18} />, feature: FEATURES.INVESTORS, permission: PERMISSIONS.LEADS_VIEW }
+          { id: 'reinvestment-requests', label: 'Reinvestment Requests', icon: <Repeat size={18} /> }
         ] : []),
       ],
     },
