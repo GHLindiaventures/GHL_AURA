@@ -48,6 +48,7 @@ import { canPlaceCalls } from '../../utils/agentRoleUtils';
 import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 import './OpportunitiesPage.css';
 import { apiClient } from '../../services/apiClient';
+import { investmentService, type SuggestedAmount } from '../../services/investmentService';
 
 // ─── Stage enum (full ordered list) ─────────────────────────────────────────
 const STAGES: InvestmentOpportunity['stage'][] = [
@@ -142,6 +143,8 @@ export const OpportunitiesPage: React.FC = () => {
   const [isKycLoading, setIsKycLoading] = useState<boolean>(false);
   const [amountInput, setAmountInput] = useState<string>('');
   const [isEditingAmount, setIsEditingAmount] = useState<boolean>(false);
+  // An amount that is already known for this person (lead, investor record, earlier investment). Only a suggestion.
+  const [amountSuggestion, setAmountSuggestion] = useState<SuggestedAmount | null>(null);
   const [showConfirmDialog, setShowConfirmDialog] = useState<boolean>(false);
   const [amountError, setAmountError] = useState<string | null>(null);
   const [selectedFundTab, setSelectedFundTab] = useState<'debenture' | 'direct_aif'>('debenture');
@@ -558,15 +561,29 @@ export const OpportunitiesPage: React.FC = () => {
   const handleOpenDetailModal = (deal: Deal) => {
     setDetailDeal(deal);
     setAmountInput(deal.value ? String(deal.value) : '');
+    setAmountSuggestion(null);
     setIsEditingAmount(false);
     setShowConfirmDialog(false);
     setAmountError(null);
     const initialRoute = getDealRouteKey(deal);
     setSelectedFundTab(initialRoute);
+
+    // No amount on this deal yet: offer one that is already recorded for the same person. It is only pre-filled in
+    // the box; nothing is saved until the user confirms it, and the user can change it.
+    if (!deal.value && !deal.investmentAmountConfirmed) {
+      void investmentService.suggestedAmount(deal.id).then(s => {
+        if (!s) return;
+        setAmountSuggestion(s);
+        setAmountInput(prev => (prev && prev.trim() !== '' ? prev : String(s.amount)));
+        const res = validateInvestmentAmount(String(s.amount), initialRoute);
+        setAmountError(res.isValid ? null : (res.error || null));
+      });
+    }
   };
 
   const handleCloseDetailModal = () => {
     setDetailDeal(null);
+    setAmountSuggestion(null);
     setIsEditingAmount(false);
     setShowConfirmDialog(false);
     setAmountError(null);
@@ -1739,6 +1756,11 @@ export const OpportunitiesPage: React.FC = () => {
                           </div>
                         ) : (
                           <div>
+                            {amountSuggestion && (
+                              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                                Pre-filled ₹{amountSuggestion.amount.toLocaleString('en-IN')} from {amountSuggestion.source}. Change it if the new amount is different.
+                              </div>
+                            )}
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                               <div style={{ position: 'relative', flex: 1 }}>
                                 <input

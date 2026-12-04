@@ -343,6 +343,23 @@ public class GhlDealsController : ControllerBase
                 ApiResponse<GhlDealResponseDto>.FailureResult("Access denied: GHL Admin has read-only access to IRM deal data."));
         }
 
+        var previousStage = (deal.Stage ?? string.Empty).Trim();
+        var becomesConverted = dto.Stage != null
+            && dto.Stage.Trim().Equals("converted", StringComparison.OrdinalIgnoreCase)
+            && !previousStage.Equals("converted", StringComparison.OrdinalIgnoreCase);
+
+        // A lead becomes a customer (investor) only through a real, confirmed investment amount.
+        if (becomesConverted)
+        {
+            var amountAfter = dto.Value ?? deal.Value;
+            var confirmedAfter = dto.InvestmentAmountConfirmed ?? deal.InvestmentAmountConfirmed;
+            if (amountAfter <= 0 || !confirmedAfter)
+            {
+                return BadRequest(ApiResponse<GhlDealResponseDto>.FailureResult(
+                    "Confirm the investment amount before converting. A contact becomes an investor only after the first investment."));
+            }
+        }
+
         if (dto.Title != null) deal.Title = dto.Title.Trim();
         if (dto.Stage != null) deal.Stage = dto.Stage.Trim();
         if (dto.Value.HasValue) deal.Value = dto.Value.Value;
@@ -382,12 +399,50 @@ public class GhlDealsController : ControllerBase
         deal.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
 
+        // First investment -> "First", any later one -> "Reinvestment". The total is kept on the investor.
+        if (becomesConverted)
+        {
+            try { await backend.Services.Implementations.InvestmentLedger.RecordConversionAsync(_db, deal, _currentUser.UserId, ct); }
+            catch (Exception ex) { HttpContext.RequestServices.GetService<Microsoft.Extensions.Logging.ILogger<GhlDealsController>>()?.LogError(ex, "Could not record the investment for deal {DealId}", deal.Id); }
+        }
+
         await EnsureStageIsolationForDealAsync(deal, ct);
 
         var updateDto = MapToDto(deal);
         await PopulateContactDetailsAsync(new List<GhlDealResponseDto> { updateDto }, new List<GhlDeal> { deal }, ct);
 
         return Ok(ApiResponse<GhlDealResponseDto>.SuccessResult(updateDto, "Deal updated."));
+    }
+
+    // ── GET /api/ghl/deals/{id}/suggested-amount ──────────────────────────────
+    /// <summary>An investment amount that is already known for the person behind this deal. Never saved by this call.</summary>
+    [HttpGet("{id:int}/suggested-amount")]
+    public async Task<IActionResult> SuggestedAmount(int id, CancellationToken ct)
+    {
+        var companyId = _currentUser.CompanyId;
+        if (!companyId.HasValue || companyId.Value <= 0) return Unauthorized();
+
+        var deal = await _db.GhlDeals.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id && d.CompanyId == companyId.Value, ct);
+        if (deal == null) return NotFound(ApiResponse<object>.FailureResult("Deal not found."));
+
+        var suggestion = await backend.Services.Implementations.InvestmentLedger.SuggestAsync(_db, deal, ct);
+        return Ok(ApiResponse<object>.SuccessResult(suggestion == null ? new { found = false } : new { found = true, amount = suggestion.Amount, source = suggestion.Source }));
+    }
+
+    // ── GET /api/ghl/deals/investments?investorId= ────────────────────────────
+    /// <summary>First investment and reinvestments of an investor.</summary>
+    [HttpGet("investments")]
+    public async Task<IActionResult> Investments([FromQuery] int investorId, CancellationToken ct)
+    {
+        var companyId = _currentUser.CompanyId;
+        if (!companyId.HasValue || companyId.Value <= 0) return Unauthorized();
+
+        var rows = await _db.InvestorInvestments.AsNoTracking()
+            .Where(i => i.CompanyId == companyId.Value && i.InvestorId == investorId)
+            .OrderByDescending(i => i.CreatedAt)
+            .Select(i => new { i.Id, i.Amount, i.Kind, i.DealId, i.CreatedAt })
+            .ToListAsync(ct);
+        return Ok(ApiResponse<object>.SuccessResult(rows));
     }
 
     // ── DELETE /api/ghl/deals/{id} ────────────────────────────────────────────

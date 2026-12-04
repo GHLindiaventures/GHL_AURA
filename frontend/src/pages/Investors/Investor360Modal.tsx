@@ -44,6 +44,7 @@ import { useAuth } from '../../context/AuthContext';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
 import './Investor360Modal.css';
 import { apiClient } from '../../services/apiClient';
+import { investmentService, type InvestmentRecord } from '../../services/investmentService';
 
 interface Investor360ModalProps {
   isOpen: boolean;
@@ -175,6 +176,15 @@ export const Investor360Modal: React.FC<Investor360ModalProps> = ({
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2000);
   };
+
+  // First investment and reinvestments of this investor
+  const [investments, setInvestments] = useState<InvestmentRecord[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!investor?.id) { setInvestments([]); return; }
+    void investmentService.forInvestor(investor.id).then(rows => { if (!cancelled) setInvestments(rows); });
+    return () => { cancelled = true; };
+  }, [investor?.id]);
 
   // Reset tab to overview on open
   useEffect(() => {
@@ -630,6 +640,34 @@ export const Investor360Modal: React.FC<Investor360ModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              {investments.length > 0 && (
+                <div className="iv-card">
+                  <div className="iv-card-header">
+                    <div className="iv-lb">
+                      <Briefcase size={13} />
+                      Investments ({investments.length})
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+                    {investments.map(inv => (
+                      <div key={inv.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                        <span>
+                          <strong>₹{Number(inv.amount).toLocaleString('en-IN')}</strong>
+                          <span style={{ color: 'var(--text-secondary)', marginLeft: 8 }}>
+                            {new Date(inv.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                          </span>
+                        </span>
+                        <span style={{
+                          fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
+                          background: inv.kind === 'Reinvestment' ? 'rgba(245,158,11,0.18)' : 'rgba(16,185,129,0.15)',
+                          color: inv.kind === 'Reinvestment' ? '#d97706' : '#059669',
+                        }}>{inv.kind === 'Reinvestment' ? 'Reinvestment' : 'First investment'}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="iv-card">
                 <div className="iv-card-header">

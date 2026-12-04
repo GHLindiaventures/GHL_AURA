@@ -174,6 +174,8 @@ public static class ServiceExtensions
         // Background job: notify admins when a handover's PlannedEndAt has passed (never auto-reverts)
         services.AddHostedService<backend.Services.BackgroundJobs.HandoverDueDateCheckerService>();
         services.AddHostedService<backend.Services.BackgroundJobs.LeaveReminderBackgroundService>();
+        // Reminds the responsible IRM / agent about KYC records and leads that have waited too long
+        services.AddHostedService<backend.Services.BackgroundJobs.PendingWorkReminderService>();
 
         services.AddDev1Services();
 
