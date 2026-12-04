@@ -54,12 +54,23 @@ export const STATUS_COLOR_MAP: Record<string, { bg: string; text: string; border
   Overdue: { bg: 'rgba(239, 68, 68, 0.15)', text: '#b91c1c', border: 'rgba(239, 68, 68, 0.4)', variant: 'danger' },
   'Due Today': { bg: 'rgba(245, 158, 11, 0.15)', text: '#b45309', border: 'rgba(245, 158, 11, 0.4)', variant: 'warning' },
   Upcoming: { bg: 'rgba(59, 130, 246, 0.12)', text: '#2563eb', border: 'rgba(59, 130, 246, 0.3)', variant: 'info' },
+
+  // Plot Bookings (Jamin) lifecycle
+  'Pending Verification': { bg: 'rgba(245, 158, 11, 0.15)', text: '#d97706', border: 'rgba(245, 158, 11, 0.4)', variant: 'warning' },
+  'Booking Pending Verification': { bg: 'rgba(245, 158, 11, 0.15)', text: '#d97706', border: 'rgba(245, 158, 11, 0.4)', variant: 'warning' },
+  'Token Paid': { bg: 'rgba(59, 130, 246, 0.12)', text: '#3b82f6', border: 'rgba(59, 130, 246, 0.3)', variant: 'info' },
+  'Token Verified': { bg: 'rgba(16, 185, 129, 0.12)', text: '#10b981', border: 'rgba(16, 185, 129, 0.3)', variant: 'success' },
+  'Agreement Signed': { bg: 'rgba(16, 185, 129, 0.12)', text: '#10b981', border: 'rgba(16, 185, 129, 0.3)', variant: 'success' },
+  'Registration Completed': { bg: 'rgba(16, 185, 129, 0.12)', text: '#10b981', border: 'rgba(16, 185, 129, 0.3)', variant: 'success' },
+  'Hold Expired': { bg: 'rgba(148, 163, 184, 0.14)', text: 'var(--text-secondary)', border: 'rgba(148, 163, 184, 0.35)', variant: 'neutral' },
+  Voided: { bg: 'rgba(239, 68, 68, 0.12)', text: '#ef4444', border: 'rgba(239, 68, 68, 0.3)', variant: 'danger' },
 };
 
 export const getStatusStyle = (status: string) => {
   return STATUS_COLOR_MAP[status] || {
     bg: 'rgba(148, 163, 184, 0.12)',
-    text: '#475569',
+    // Theme variable: readable on light and dark surfaces.
+    text: 'var(--text-secondary)',
     border: 'rgba(148, 163, 184, 0.3)',
     variant: 'neutral' as BadgeVariant,
   };

@@ -1137,7 +1137,7 @@ export const PlotsPage: React.FC = () => {
           >
             <span className="plots-legend-dot all" />
             <span className="plots-legend-label">All Plots: </span>
-            <strong style={{ color: '#334155' }}>{projectPlots.length}</strong>
+            <strong style={{ color: 'var(--text-primary)' }}>{projectPlots.length}</strong>
           </div>
 
           <div
@@ -1182,7 +1182,7 @@ export const PlotsPage: React.FC = () => {
             <button
               className="btn btn-ghost btn-sm"
               onClick={() => setStatusFilter('All')}
-              style={{ fontSize: 12, color: '#64748b' }}
+              style={{ fontSize: 12, color: 'var(--text-secondary)' }}
             >
               Reset Filter
             </button>
@@ -1289,11 +1289,11 @@ export const PlotsPage: React.FC = () => {
 
       {/* Visual Plot Layout Grid */}
       {loading && projectPlots.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '48px', color: '#64748b' }}>
+        <div style={{ textAlign: 'center', padding: '48px', color: 'var(--text-secondary)' }}>
           Loading plots for selected project...
         </div>
       ) : projectPlots.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '48px', color: '#64748b' }}>
+        <div style={{ textAlign: 'center', padding: '48px', color: 'var(--text-secondary)' }}>
           <p style={{ fontSize: '1.1rem', marginBottom: '16px' }}>No plots have been added to this project yet.</p>
           <button
             className="btn btn-primary"
@@ -1306,7 +1306,7 @@ export const PlotsPage: React.FC = () => {
           </button>
         </div>
       ) : displayedPlots.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '48px', color: '#64748b' }}>
+        <div style={{ textAlign: 'center', padding: '48px', color: 'var(--text-secondary)' }}>
           <p style={{ fontSize: '1.1rem', marginBottom: '16px' }}>
             {hasSpecFilters
               ? <>No plots match your facing, area or price filters{statusFilter !== 'All' ? <> with status <strong>{statusFilter === 'Sold' ? 'Booked / Sold' : statusFilter}</strong></> : null}.</>

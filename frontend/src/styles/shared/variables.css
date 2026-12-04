@@ -14,6 +14,9 @@
   --border-subtle: #f1f5f9;
   --border-base: #e2e8f0;
   --border-strong: #cbd5e1;
+  /* aliases some pages use (were undefined, so they fell back to fixed light/dark colours) */
+  --border-color: var(--border-base);
+  --bg-surface-elevated: #ffffff;
 
   --text-primary: #0f172a;
   --text-secondary: #475569;
@@ -88,6 +91,9 @@
   --border-subtle: #1e293b;
   --border-base: #334155;
   --border-strong: #475569;
+  /* aliases some pages use (were undefined, so they fell back to fixed light/dark colours) */
+  --border-color: var(--border-base);
+  --bg-surface-elevated: #1e293b;
 
   --text-primary: #f8fafc;
   --text-secondary: #cbd5e1;
@@ -115,6 +121,9 @@
   --border-subtle: #1e293b;
   --border-base: #334155;
   --border-strong: #475569;
+  /* aliases some pages use (were undefined, so they fell back to fixed light/dark colours) */
+  --border-color: var(--border-base);
+  --bg-surface-elevated: #1e293b;
 
   --text-primary: #f8fafc;
   --text-secondary: #cbd5e1;

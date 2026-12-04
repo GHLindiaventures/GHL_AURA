@@ -86,7 +86,9 @@ class ApiClient {
       const validationMsgs = Object.values(err.errors).flat().join('; ');
       if (validationMsgs) errorMsg = validationMsgs;
     } else if (Array.isArray(err?.errors) && err.errors.length > 0) {
-      const specificMsg = err.errors.slice().reverse().find((m: any) => typeof m === 'string' && !m.includes('See the inner exception for details'));
+      // The server appends "traceId: ..." for its logs: never show that as the error text.
+      const specificMsg = err.errors.slice().reverse().find((m: any) =>
+        typeof m === 'string' && !m.includes('See the inner exception for details') && !/^\s*traceId\s*:/i.test(m));
       if (specificMsg) errorMsg = specificMsg;
     }
     const error: any = new Error(errorMsg || `HTTP Error ${res.status}`);

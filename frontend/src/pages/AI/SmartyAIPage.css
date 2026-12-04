@@ -222,10 +222,15 @@ body,
   background: transparent;
   border: none;
   color: var(--text-primary);
+  /* textareas do not inherit the page font by default (the browser fell back to monospace) */
+  font-family: var(--font-sans);
   font-size: 15px;
   line-height: 1.5;
   resize: none;
   outline: none;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
   padding: 10px 0;
   max-height: 160px;
   min-height: 24px;

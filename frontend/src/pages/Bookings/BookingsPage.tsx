@@ -763,8 +763,8 @@ export const BookingsPage: React.FC = () => {
       width: '16%',
       render: b => (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-          <div className="booking-plot-number" style={{ fontWeight: 700, color: '#0f172a' }}>{b.plotNumber || 'Plot'}</div>
-          <div className="booking-project-name" style={{ fontSize: '0.8rem', color: '#64748b' }}>{b.projectName || 'Jamin Project'}</div>
+          <div className="booking-plot-number" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{b.plotNumber || 'Plot'}</div>
+          <div className="booking-project-name" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{b.projectName || 'Jamin Project'}</div>
         </div>
       ),
     },
@@ -776,14 +776,14 @@ export const BookingsPage: React.FC = () => {
       render: b => (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
           <div className="booking-customer-name" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <span style={{ color: '#0f172a', fontSize: '0.9rem' }}>{b.customerName || '—'}</span>
+            <span style={{ color: 'var(--text-primary)', fontSize: '0.9rem' }}>{b.customerName || '—'}</span>
             {b.customerId ? (
               <span style={{ fontSize: '10px', background: '#e0f2fe', color: '#0369a1', padding: '1px 6px', borderRadius: '4px', fontWeight: 600, whiteSpace: 'nowrap', display: 'inline-block' }}>Customer</span>
             ) : (
               <span style={{ fontSize: '10px', background: '#fef3c7', color: '#b45309', padding: '1px 6px', borderRadius: '4px', fontWeight: 600, whiteSpace: 'nowrap', display: 'inline-block' }}>Lead</span>
             )}
           </div>
-          <div className="booking-customer-phone" style={{ fontSize: '0.8rem', color: '#64748b', whiteSpace: 'nowrap' }}>
+          <div className="booking-customer-phone" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
             {b.customerPhone || '—'}
           </div>
         </div>
@@ -798,7 +798,7 @@ export const BookingsPage: React.FC = () => {
         const val = b.contractBalance ?? Math.max(0, (b.totalPlotPrice || 0) - (b.verifiedReceipts ?? b.tokenAmountPaid ?? 0));
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-            <span className="booking-total-amount" style={{ fontWeight: 700, color: '#0f172a' }}>
+            <span className="booking-total-amount" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
               {formatCurrency(b.totalPlotPrice || b.totalAmount)}
             </span>
             <span style={{ fontSize: '0.78rem', fontWeight: 600, color: b.status === 'Cancelled' ? '#94a3b8' : val > 0 ? '#d97706' : '#059669', whiteSpace: 'nowrap' }}>
@@ -835,7 +835,7 @@ export const BookingsPage: React.FC = () => {
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '3px' }}>
           <StatusChip status={b.status || 'Booking Pending Verification'} size="sm" />
           {b.notes ? (
-            <div style={{ fontSize: '11px', color: '#64748b', fontStyle: 'italic', wordBreak: 'break-word', lineHeight: 1.25, maxWidth: '140px' }} title={b.notes}>
+            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', fontStyle: 'italic', wordBreak: 'break-word', lineHeight: 1.25, maxWidth: '140px' }} title={b.notes}>
               "{b.notes}"
             </div>
           ) : null}
@@ -848,7 +848,7 @@ export const BookingsPage: React.FC = () => {
       sortable: true,
       width: '11%',
       render: b => (
-        <span style={{ fontSize: '0.85rem', color: '#64748b', whiteSpace: 'nowrap' }}>
+        <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
           {b.bookingDate ? new Date(b.bookingDate).toLocaleDateString() : 'Recent'}
         </span>
       ),
@@ -1032,9 +1032,9 @@ export const BookingsPage: React.FC = () => {
             )}
 
             {/* Financial Ledger Metrics Card */}
-            <div className="card booking-drawer-card" style={{ padding: '16px', background: 'linear-gradient(135deg, #f8fafc 0%, #edf2f7 100%)', border: '1px solid #e2e8f0' }}>
+            <div className="card booking-drawer-card" style={{ padding: '16px', background: 'linear-gradient(135deg, #f8fafc 0%, #edf2f7 100%)', border: '1px solid var(--border-base)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                   Contract Financials & Ledger
                 </span>
                 <div style={{ display: 'flex', gap: '6px' }}>
@@ -1045,8 +1045,8 @@ export const BookingsPage: React.FC = () => {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '8px' }}>
                 <div>
-                  <span style={{ fontSize: '11px', color: '#64748b' }}>Contract Value</span>
-                  <div style={{ fontWeight: 800, fontSize: '15px', color: '#0f172a' }}>
+                  <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Contract Value</span>
+                  <div style={{ fontWeight: 800, fontSize: '15px', color: 'var(--text-primary)' }}>
                     {formatCurrency(selectedBooking.contractValue ?? selectedBooking.totalPlotPrice)}
                   </div>
                   {selectedBooking.basePrice > 0 && Math.round(selectedBooking.basePrice) !== Math.round(selectedBooking.totalPlotPrice ?? 0) && (
@@ -1127,33 +1127,33 @@ export const BookingsPage: React.FC = () => {
               </h4>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', fontSize: '0.85rem' }}>
                 <div>
-                  <span style={{ color: '#64748b' }}>Project:</span>
+                  <span style={{ color: 'var(--text-secondary)' }}>Project:</span>
                   <div style={{ fontWeight: 600 }}>{selectedBooking.projectName || 'Jamin Community'}</div>
                 </div>
                 <div>
-                  <span style={{ color: '#64748b' }}>Plot Number:</span>
+                  <span style={{ color: 'var(--text-secondary)' }}>Plot Number:</span>
                   <div style={{ fontWeight: 700 }}>{selectedBooking.plotNumber}</div>
                 </div>
                 <div>
-                  <span style={{ color: '#64748b' }}>Buyer Name:</span>
+                  <span style={{ color: 'var(--text-secondary)' }}>Buyer Name:</span>
                   <div style={{ fontWeight: 600 }}>{selectedBooking.customerName}</div>
                 </div>
                 <div>
-                  <span style={{ color: '#64748b' }}>Buyer Phone:</span>
+                  <span style={{ color: 'var(--text-secondary)' }}>Buyer Phone:</span>
                   <div style={{ fontWeight: 600 }}>{selectedBooking.customerPhone}</div>
                 </div>
                 <div>
-                  <span style={{ color: '#64748b' }}>Assigned Agent:</span>
+                  <span style={{ color: 'var(--text-secondary)' }}>Assigned Agent:</span>
                   <div>{selectedBooking.assignedAgentName || user?.name || 'Agent'}</div>
                 </div>
                 <div>
-                  <span style={{ color: '#64748b' }}>Booking Date:</span>
+                  <span style={{ color: 'var(--text-secondary)' }}>Booking Date:</span>
                   <div>{selectedBooking.bookingDate ? new Date(selectedBooking.bookingDate).toLocaleDateString() : '—'}</div>
                 </div>
                 {selectedBooking.paymentTerms && (
                   <div style={{ gridColumn: '1 / -1' }}>
-                    <span style={{ color: '#64748b' }}>Payment Terms / Milestones:</span>
-                    <div style={{ fontWeight: 600, color: '#0f172a', background: '#f8fafc', padding: '6px 10px', borderRadius: '6px', marginTop: '2px' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Payment Terms / Milestones:</span>
+                    <div style={{ fontWeight: 600, color: 'var(--text-primary)', background: 'var(--bg-surface-hover)', padding: '6px 10px', borderRadius: '6px', marginTop: '2px' }}>
                       {selectedBooking.paymentTerms}
                     </div>
                   </div>
@@ -1183,7 +1183,7 @@ export const BookingsPage: React.FC = () => {
                 <div style={{ overflowX: 'auto' }}>
                   <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse', textAlign: 'left' }}>
                     <thead>
-                      <tr style={{ borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                      <tr style={{ borderBottom: '1px solid var(--border-base)', color: 'var(--text-secondary)' }}>
                         <th style={{ padding: '6px 4px' }}>Date</th>
                         <th style={{ padding: '6px 4px' }}>Type</th>
                         <th style={{ padding: '6px 4px' }}>Amount</th>
@@ -1193,8 +1193,8 @@ export const BookingsPage: React.FC = () => {
                     </thead>
                     <tbody>
                       {selectedBooking.payments.map((p: any) => (
-                        <tr key={p.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                          <td style={{ padding: '8px 4px', color: '#64748b' }}>
+                        <tr key={p.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                          <td style={{ padding: '8px 4px', color: 'var(--text-secondary)' }}>
                             {p.createdAt ? new Date(p.createdAt).toLocaleDateString() : '—'}
                           </td>
                           <td style={{ padding: '8px 4px', fontWeight: 600 }}>
@@ -1210,7 +1210,7 @@ export const BookingsPage: React.FC = () => {
                           <td style={{ padding: '8px 4px', fontSize: '11px' }}>
                             <div>{p.paymentMode}</div>
                             {p.transactionReference && (
-                              <div style={{ color: '#64748b', fontFamily: 'monospace' }}>{p.transactionReference}</div>
+                              <div style={{ color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{p.transactionReference}</div>
                             )}
                           </td>
                           <td style={{ padding: '8px 4px' }}>
@@ -1222,7 +1222,7 @@ export const BookingsPage: React.FC = () => {
                   </table>
                 </div>
               ) : (
-                <div style={{ textAlign: 'center', padding: '16px', color: '#94a3b8', fontSize: '13px' }}>
+                <div style={{ textAlign: 'center', padding: '16px', color: 'var(--text-muted)', fontSize: '13px' }}>
                   No standalone ledger receipts recorded yet. Initial token payment was recorded at booking creation.
                 </div>
               )}
@@ -1454,7 +1454,7 @@ export const BookingsPage: React.FC = () => {
                 value={cancelRefundAmount}
                 onChange={e => setCancelRefundAmount(Number(e.target.value))}
               />
-              <span style={{ fontSize: '11px', color: '#64748b' }}>
+              <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
                 Total previously verified: {formatCurrency(cancellingBooking?.verifiedReceipts ?? cancellingBooking?.tokenAmountPaid)}
               </span>
             </div>
@@ -1832,7 +1832,7 @@ export const BookingsPage: React.FC = () => {
                     value={manageCancelRefundAmount}
                     onChange={e => setManageCancelRefundAmount(Number(e.target.value))}
                   />
-                  <span style={{ fontSize: '11px', color: '#64748b' }}>
+                  <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
                     Total verified: {formatCurrency(managingBooking?.verifiedReceipts ?? managingBooking?.tokenAmountPaid)}
                   </span>
                 </div>

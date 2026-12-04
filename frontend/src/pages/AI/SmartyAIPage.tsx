@@ -3,10 +3,14 @@ import { Sparkles, Send } from 'lucide-react';
 import { aiAssistantService, AiChatMessage } from '../../services/aiAssistantService';
 import ReactMarkdown from 'react-markdown';
 import { useAuth } from '../../context/AuthContext';
+import { isJaminTenant } from '../../utils/tenantRoles';
 import './SmartyAIPage.css';
 
 export const SmartyAIPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, tenant } = useAuth();
+  // Jamin Bazaar sells plots, not GHL investment products: no GHL wording for its users.
+  const isJamin = isJaminTenant(tenant, user);
+  const productWord = isJamin ? 'plots and projects' : 'GHL products';
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
@@ -20,7 +24,7 @@ export const SmartyAIPage: React.FC = () => {
   const isIrm = roleCode === 'irm';
 
   const defaultGreeting = isSalesExec
-    ? 'Hi! I am **Smarty AI**, your personal sales assistant.\n\nI can help you review your assigned leads, upcoming follow-ups, calls, customer conversions, and GHL products. Let me know what you need!'
+    ? `Hi! I am **Smarty AI**, your personal sales assistant.\n\nI can help you review your assigned leads, upcoming follow-ups, calls, customer conversions, and ${productWord}. Let me know what you need!`
     : isIrm
     ? 'Hi! I am **Smarty AI**, your investor relations assistant.\n\nI can help you manage your investor portfolio, track active opportunities & deals, view upcoming consultations, and verify KYC statuses. How can I assist you today?'
     : 'Hi! I am **Smarty AI**, your built-in assistant for GHL AURA.\n\nI can help you view and manage company leads, team follow-ups, customers, deals, investors, and reports. Let me know what you\'d like to do today!';
@@ -30,7 +34,7 @@ export const SmartyAIPage: React.FC = () => {
         "What leads are assigned to me today?",
         "Show my pending follow-ups for today",
         "Which of my leads are in Interested status?",
-        "Tell me about GHL company products and schemes"
+        isJamin ? "Show my upcoming follow-ups this week" : "Tell me about GHL company products and schemes"
       ]
     : isIrm
     ? [
@@ -43,11 +47,11 @@ export const SmartyAIPage: React.FC = () => {
         "Show company lead overview",
         "Which leads came in yesterday?",
         "Show team performance summary",
-        "Tell me about GHL company products and schemes"
+        isJamin ? "Show my upcoming follow-ups this week" : "Tell me about GHL company products and schemes"
       ];
 
   const placeholderText = isSalesExec
-    ? "Ask about your leads, follow-ups, calls, or GHL products..."
+    ? `Ask about your leads, follow-ups, calls, or ${productWord}...`
     : isIrm
     ? "Ask about your investors, opportunities, KYC, or consultations..."
     : "Ask Smarty anything about your CRM...";
