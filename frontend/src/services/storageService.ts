@@ -217,9 +217,20 @@ class StorageService {
     }
   }
 
+  /** Company the browser is signed in to (the IRM cache belongs to it). */
+  private currentCompanyId(): string {
+    try {
+      const raw = sessionStorage.getItem('nexus_current_tenant') || localStorage.getItem('nexus_current_tenant');
+      return raw ? String(JSON.parse(raw)?.id ?? '') : '';
+    } catch {
+      return '';
+    }
+  }
+
   setIrms(irms: IrmProfile[]): void {
     try {
       localStorage.setItem('nexus_company_irms', JSON.stringify(irms));
+      localStorage.setItem('nexus_company_irms_company', this.currentCompanyId());
     } catch (e) {
       console.error('Failed to save irms to localStorage', e);
     }
@@ -1231,7 +1242,12 @@ class StorageService {
   }
 
   getIrms(companyId?: string): IrmProfile[] {
-    const cachedApiIrms = this.get<IrmProfile[]>('company_irms', []);
+    // The cached IRM list is only used for the company it was loaded for: another organisation's
+    // IRMs (e.g. GHL's) must never show up for Jamin Bazaar after switching accounts.
+    const cachedFor = localStorage.getItem('nexus_company_irms_company') || '';
+    const cachedApiIrms = cachedFor && cachedFor === this.currentCompanyId()
+      ? this.get<IrmProfile[]>('company_irms', [])
+      : [];
     if (cachedApiIrms && cachedApiIrms.length > 0) {
       return cachedApiIrms;
     }

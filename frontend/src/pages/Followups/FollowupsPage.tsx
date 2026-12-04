@@ -394,68 +394,33 @@ export const FollowupsPage: React.FC = () => {
     setSelectedPerson('All');
   };
 
+  // People come ONLY from this company's users (loaded from the server for the signed-in company).
+  // No browser-cache or hard-coded fallback: those held another organisation's people (GHL's IRM showed
+  // up for the Jamin admin). Jamin Bazaar has no IRM team, so it lists sales executives only.
   const personOptions = useMemo(() => {
-    if (users && users.length > 0) {
-      if (selectedRole === 'sales_executive') {
-        const sales = users.filter(u => {
-          const code = (u.role?.code || '').toLowerCase();
-          const roleId = String(u.role?.id || '');
-          const roleName = (u.role?.name || '').toLowerCase();
-          return code === 'sales_executive' || roleId === '3' || roleName.includes('sales');
-        });
-        if (sales.length > 0) return sales;
-      } else if (selectedRole === 'irm') {
-        const irms = users.filter(u => {
-          const code = (u.role?.code || '').toLowerCase();
-          const roleId = String(u.role?.id || '');
-          const roleName = (u.role?.name || '').toLowerCase();
-          return code === 'irm' || roleId === '4' || roleName.includes('irm') || roleName.includes('investor');
-        });
-        if (irms.length > 0) return irms;
-      } else {
-        // 'all': Show both Sales Executives and IRMs
-        const team = users.filter(u => {
-          const code = (u.role?.code || '').toLowerCase();
-          const roleId = String(u.role?.id || '');
-          const roleName = (u.role?.name || '').toLowerCase();
-          return (
-            code === 'sales_executive' || roleId === '3' || roleName.includes('sales') ||
-            code === 'irm' || roleId === '4' || roleName.includes('irm') || roleName.includes('investor')
-          );
-        });
-        if (team.length > 0) {
-          const seen = new Set<string>();
-          return team.filter(u => {
-            const key = (u.name || '').trim().toLowerCase();
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
-          });
-        }
-      }
-    }
-    const storageAgents = storageService.getAgents ? storageService.getAgents(tenant?.id) : [];
-    const storageIrms = storageService.getIrms ? storageService.getIrms(tenant?.id) : [];
-    if (selectedRole === 'sales_executive') {
-      if (storageAgents && storageAgents.length > 0) return storageAgents;
-      return [{ id: '3', name: 'Naveen' }];
-    } else if (selectedRole === 'irm') {
-      if (storageIrms && storageIrms.length > 0) return storageIrms;
-      return [{ id: '5', name: 'Dhinakaran' }];
-    } else {
-      const combined = [...(storageAgents || []), ...(storageIrms || [])];
-      if (combined.length > 0) {
-        const seen = new Set<string>();
-        return combined.filter(u => {
-          const key = (u.name || '').trim().toLowerCase();
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-      }
-      return [{ id: '3', name: 'Naveen' }, { id: '5', name: 'Dhinakaran' }];
-    }
-  }, [selectedRole, users, tenant?.id]);
+    const isSales = (u: UserModel) => {
+      const code = (u.role?.code || '').toLowerCase();
+      return code === 'sales_executive' || String(u.role?.id || '') === '3' || (u.role?.name || '').toLowerCase().includes('sales');
+    };
+    const isIrmUser = (u: UserModel) => {
+      const code = (u.role?.code || '').toLowerCase();
+      const roleName = (u.role?.name || '').toLowerCase();
+      return code === 'irm' || String(u.role?.id || '') === '4' || roleName.includes('irm') || roleName.includes('investor');
+    };
+    const wanted = (u: UserModel) => {
+      if (isJaminAdmin || selectedRole === 'sales_executive') return isSales(u);
+      if (selectedRole === 'irm') return isIrmUser(u);
+      return isSales(u) || isIrmUser(u);
+    };
+    const seen = new Set<string>();
+    return (users || []).filter(u => {
+      if (!wanted(u)) return false;
+      const key = (u.name || '').trim().toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [selectedRole, users, isJaminAdmin]);
 
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -571,9 +536,7 @@ export const FollowupsPage: React.FC = () => {
       }
 
       setAllLeads(mergedLeads);
-      if (fetchedUsers && fetchedUsers.length > 0) {
-        setUsers(fetchedUsers);
-      }
+      setUsers(fetchedUsers || []);
     } catch (err: any) {
       console.error('Failed to load followups data', err);
       setFollowups([]);
