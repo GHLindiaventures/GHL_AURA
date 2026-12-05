@@ -43,6 +43,13 @@ public class GhlLeadAssignmentController : ControllerBase
             return companyId;
         }
 
+        // Only a super admin (no company of its own) may choose the company from the request. A company user
+        // without a company claim gets no company, so one organisation's leads/agents never reach another.
+        if (!User.IsInRole("super_admin"))
+        {
+            return 0;
+        }
+
         if (Request.Query.TryGetValue("companyId", out var qCompany) && int.TryParse(qCompany, out var qCid) && qCid > 0)
         {
             return qCid;

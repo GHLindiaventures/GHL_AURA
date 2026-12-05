@@ -355,11 +355,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
       </div>
 
       {loading && projects.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '48px', color: '#64748b' }}>
+        <div style={{ textAlign: 'center', padding: '48px', color: 'var(--text-secondary)' }}>
           Loading projects...
         </div>
       ) : projects.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '48px', color: '#64748b' }}>
+        <div style={{ textAlign: 'center', padding: '48px', color: 'var(--text-secondary)' }}>
           <p style={{ fontSize: '1.1rem', marginBottom: '16px' }}>No projects found</p>
           {canManageProjects && (
             <button className="btn btn-primary" onClick={openAddModal}>
@@ -377,10 +377,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                 <div className="project-header-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <h3 className="project-name" style={{ fontSize: '1.2rem', color: '#0f172a', margin: 0, fontWeight: 700 }}>{proj.name}</h3>
+                      <h3 className="project-name" style={{ fontSize: '1.2rem', color: 'var(--text-primary)', margin: 0, fontWeight: 700 }}>{proj.name}</h3>
                       <StatusChip status={proj.status || 'Active'} size="sm" />
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px', color: '#64748b', fontSize: '0.875rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px', color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
                       <MapPin size={14} color="#059669" />
                       <span>{proj.location}</span>
                     </div>
@@ -397,10 +397,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                         style={{
                           padding: '6px',
                           background: activeDropdownId === proj.id ? '#f1f5f9' : 'transparent',
-                          border: '1px solid #e2e8f0',
+                          border: '1px solid var(--border-base)',
                           borderRadius: '6px',
                           cursor: 'pointer',
-                          color: '#64748b',
+                          color: 'var(--text-secondary)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -420,10 +420,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                             position: 'absolute',
                             top: 'calc(100% + 4px)',
                             right: 0,
-                            background: '#ffffff',
+                            background: 'var(--bg-surface)',
                             borderRadius: '8px',
                             boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.12), 0 8px 10px -6px rgba(0, 0, 0, 0.08)',
-                            border: '1px solid #e2e8f0',
+                            border: '1px solid var(--border-base)',
                             minWidth: '150px',
                             zIndex: 50,
                             overflow: 'hidden',
@@ -444,7 +444,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                               border: 'none',
                               fontSize: '0.85rem',
                               fontWeight: 500,
-                              color: '#334155',
+                              color: 'var(--text-primary)',
                               display: 'flex',
                               alignItems: 'center',
                               gap: '8px',
@@ -456,7 +456,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                             <Edit3 size={14} color="#0284c7" /> Edit Project
                           </button>
 
-                          <div style={{ height: '1px', background: '#f1f5f9', margin: '0' }} />
+                          <div style={{ height: '1px', background: 'var(--bg-surface-hover)', margin: '0' }} />
 
                           <button
                             type="button"
@@ -515,7 +515,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                     <div className="project-stats-box" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
                       <div>
                         <div className="project-stat-label">Total</div>
-                        <div style={{ fontWeight: 700, fontSize: '1.1rem', color: '#334155' }}>{total}</div>
+                        <div style={{ fontWeight: 700, fontSize: '1.1rem', color: 'var(--text-primary)' }}>{total}</div>
                       </div>
                       <div>
                         <div className="project-stat-label">Available</div>
@@ -534,7 +534,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                 })()}
 
                 {/* Live Site Visits summary (Bookings already tracked in Booked/Sold above) */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 12px', background: '#f8fafc', borderRadius: '8px', fontSize: '0.82rem', color: '#475569', border: '1px solid #f1f5f9' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 12px', background: 'var(--bg-surface-hover)', borderRadius: '8px', fontSize: '0.82rem', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}>
                   <Calendar size={14} color="#0284c7" />
                   <span>
                     <strong style={{ color: '#0284c7', fontSize: '0.92rem' }}>{getProjectSiteVisitsCount(proj)}</strong> Site Visits
@@ -652,7 +652,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
               />
 
               {imageUrl ? (
-                <div style={{ position: 'relative', width: '100%', height: '140px', borderRadius: '8px', overflow: 'hidden', border: '1px solid #cbd5e1', marginBottom: '8px' }}>
+                <div style={{ position: 'relative', width: '100%', height: '140px', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--border-strong)', marginBottom: '8px' }}>
                   <img
                     src={imageUrl}
                     alt="Preview"
@@ -689,7 +689,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                     padding: '20px',
                     textAlign: 'center',
                     cursor: 'pointer',
-                    backgroundColor: '#f8fafc',
+                    backgroundColor: 'var(--bg-surface-hover)',
                     transition: 'all 0.2s ease',
                     marginBottom: '8px',
                   }}
@@ -697,10 +697,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                   onMouseLeave={e => (e.currentTarget.style.borderColor = '#cbd5e1')}
                 >
                   <Upload size={24} color="#059669" style={{ margin: '0 auto 8px auto' }} />
-                  <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#334155' }}>
+                  <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                     Click to browse or drop layout image
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
                     PNG, JPG, WEBP up to 5MB (Stores directly)
                   </div>
                 </div>
@@ -839,7 +839,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
               />
 
               {imageUrl ? (
-                <div style={{ position: 'relative', width: '100%', height: '140px', borderRadius: '8px', overflow: 'hidden', border: '1px solid #cbd5e1', marginBottom: '8px' }}>
+                <div style={{ position: 'relative', width: '100%', height: '140px', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--border-strong)', marginBottom: '8px' }}>
                   <img
                     src={imageUrl}
                     alt="Preview"
@@ -876,12 +876,12 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ onNavigate }) => {
                     padding: '16px',
                     textAlign: 'center',
                     cursor: 'pointer',
-                    backgroundColor: '#f8fafc',
+                    backgroundColor: 'var(--bg-surface-hover)',
                     marginBottom: '8px',
                   }}
                 >
                   <Upload size={20} color="#059669" style={{ margin: '0 auto 6px auto' }} />
-                  <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#334155' }}>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                     Click to browse or replace layout image
                   </div>
                 </div>

@@ -88,7 +88,7 @@ export const CompanyUsersPage: React.FC = () => {
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [invitePhone, setInvitePhone] = useState('+91 98450 ');
+  const [invitePhone, setInvitePhone] = useState('+91 ');
   const [inviteRole, setInviteRole] = useState<RoleCode>('sales_executive');
   const [creationMode, setCreationMode] = useState<'invite' | 'instant_password'>('invite');
   const [generatedNewPassword, setGeneratedNewPassword] = useState<string | null>(null);
@@ -152,7 +152,7 @@ export const CompanyUsersPage: React.FC = () => {
   const handleOpenInvite = () => {
     setInviteName('');
     setInviteEmail('');
-    setInvitePhone('+91 98450 ');
+    setInvitePhone('+91 ');
     setInviteRole('sales_executive');
     setCreationMode('invite');
     setGeneratedNewPassword(null);
@@ -951,7 +951,7 @@ export const CompanyUsersPage: React.FC = () => {
                 className="form-input"
                 value={invitePhone}
                 onChange={e => setInvitePhone(e.target.value)}
-                placeholder="+91 98450 00000"
+                placeholder="+91 98765 43210"
               />
             </div>
 

@@ -232,7 +232,12 @@ public class JaminLeadService : IJaminLeadService
     public async Task<ApiResponse<JaminLeadDto>> CreateLeadAsync(CreateJaminLeadDto dto, CancellationToken ct = default)
     {
         var agentId = dto.AssignedAgentId; // null = unassigned, do NOT default to user 1 (super admin)
-        var agent = agentId.HasValue ? await _context.Users.FirstOrDefaultAsync(u => u.Id == agentId.Value, ct) : null;
+        // A Jamin lead may only go to an active Jamin user: never to a GHL (or other company's) user.
+        var agent = agentId.HasValue
+            ? await _context.Users.FirstOrDefaultAsync(u => u.Id == agentId.Value && u.CompanyId == JaminTenantId && u.Status == backend.Models.Enums.UserStatus.Active, ct)
+            : null;
+        if (agentId.HasValue && agent == null)
+            return ApiResponse<JaminLeadDto>.FailureResult("The selected sales agent does not exist, is inactive, or belongs to another company.");
         var agentName = agent?.Name ?? "Unassigned";
 
         var lead = new Lead

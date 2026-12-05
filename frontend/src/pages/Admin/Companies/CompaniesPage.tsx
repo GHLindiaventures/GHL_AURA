@@ -80,7 +80,7 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
   ]);
   const [wizardAdminName, setWizardAdminName] = useState('');
   const [wizardAdminEmail, setWizardAdminEmail] = useState('');
-  const [wizardAdminPhone, setWizardAdminPhone] = useState('+91 98450 ');
+  const [wizardAdminPhone, setWizardAdminPhone] = useState('+91 ');
   const [wizardDidNumber, setWizardDidNumber] = useState('');
   const [wizardRoutingStrategy, setWizardRoutingStrategy] = useState('Round-Robin');
 
@@ -97,7 +97,7 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
-  const [newUserPhone, setNewUserPhone] = useState('+91 98450 ');
+  const [newUserPhone, setNewUserPhone] = useState('+91 ');
   const [newUserRole, setNewUserRole] = useState<'company_admin'>('company_admin');
   const [isSavingDrawer, setIsSavingDrawer] = useState(false);
   const [isDeployingWizard, setIsDeployingWizard] = useState(false);

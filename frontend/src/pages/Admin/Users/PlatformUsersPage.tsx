@@ -49,7 +49,7 @@ export const PlatformUsersPage: React.FC = () => {
   const [isProvisionModalOpen, setIsProvisionModalOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
-  const [newPhone, setNewPhone] = useState('+91 98450 ');
+  const [newPhone, setNewPhone] = useState('+91 ');
   const [newCompanyId, setNewCompanyId] = useState('');
   const [newRoleCode] = useState('company_admin');
   const [newDesignation, setNewDesignation] = useState('Company Administrator');

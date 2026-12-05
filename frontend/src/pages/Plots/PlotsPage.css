@@ -49,25 +49,25 @@
 }
 
 .plots-legend-item.active.all {
-  background-color: #f1f5f9;
+  background-color: var(--bg-surface-active);
   border-color: #64748b;
   box-shadow: 0 0 0 1px #64748b;
 }
 
 .plots-legend-item.active.avail {
-  background-color: #ecfdf5;
+  background-color: rgba(16, 185, 129, 0.14);
   border-color: #059669;
   box-shadow: 0 0 0 1px #059669;
 }
 
 .plots-legend-item.active.hold {
-  background-color: #fffbeb;
+  background-color: rgba(245, 158, 11, 0.14);
   border-color: #d97706;
   box-shadow: 0 0 0 1px #d97706;
 }
 
 .plots-legend-item.active.sold {
-  background-color: #fef2f2;
+  background-color: rgba(239, 68, 68, 0.14);
   border-color: #dc2626;
   box-shadow: 0 0 0 1px #dc2626;
 }
