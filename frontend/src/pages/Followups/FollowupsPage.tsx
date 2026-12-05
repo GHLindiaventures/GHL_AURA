@@ -46,6 +46,8 @@ import { fetchIrmAllLeads, IrmAllLeadsSummary } from '../../services/irmAllLeads
 import { User as UserModel } from '../../types';
 import { getAgentRoleInfo, getAssigningSalesAgentInfo } from '../../utils/agentRoleUtils';
 import { formatSmartScheduleDate, isDateToday, isDateOverdue } from '../../utils/dateUtils';
+import { formatAmountInWords } from '../../utils/amountWords';
+import { capacityMinAmount, capacityForAmount, capacityMinMessage, CAPACITY_BANDS } from '../../utils/investmentCapacity';
 import { FollowupBookingDialog, type BookingSelection } from '../../components/common/FollowupBookingDialog';
 import { SendMessageModal, type MessageContact } from '../../components/common/SendMessageModal';
 import { isJaminAdminUser } from '../../utils/tenantRoles';
@@ -353,7 +355,7 @@ export const FollowupsPage: React.FC = () => {
   const [capacityValue, setCapacityValue] = useState<string>('');
   const [investmentAmountValue, setInvestmentAmountValue] = useState<string>('');
   const [isEditingAmount, setIsEditingAmount] = useState<boolean>(false);
-  const INVESTMENT_CAPACITY_OPTIONS = ['₹1 Cr – ₹5 Cr', '₹5 Cr – ₹10 Cr', '₹10 Cr – ₹25 Cr', '₹25 Cr+'];
+  const INVESTMENT_CAPACITY_OPTIONS = CAPACITY_BANDS.map(b => b.label);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -735,6 +737,13 @@ export const FollowupsPage: React.FC = () => {
 
   const handleSaveCapacity = (matchingLead: Lead | null, matchingCustomer: Customer | null) => {
     if (!drawerFollowup) return;
+    // The amount can be higher than the lower limit of the capacity, never lower.
+    const existingAmount = parseFloat(String(investmentAmountValue).replace(/,/g, '').trim()) || 0;
+    const capMin = capacityMinAmount(capacityValue);
+    if (capacityValue && capMin && existingAmount > 0 && existingAmount < capMin) {
+      showToast(capacityMinMessage(capacityValue, capMin));
+      return;
+    }
     if (matchingLead) {
       storageService.saveLead({
         ...matchingLead,
@@ -763,6 +772,18 @@ export const FollowupsPage: React.FC = () => {
     const num = parseFloat(investmentAmountValue.replace(/,/g, '').trim()) || 0;
     const cleanStr = num > 0 ? String(num) : '';
 
+    // Capacity and amount go together: the amount cannot be below the lower limit of the capacity, and an amount that
+    // reaches a higher band moves the capacity up by itself.
+    const currentCapacity = capacityValue
+      || String(matchingLead?.customFields?.investmentCapacity || matchingCustomer?.customFields?.investmentCapacity || '');
+    const requiredMin = capacityMinAmount(currentCapacity);
+    if (num > 0 && currentCapacity && requiredMin && num < requiredMin) {
+      showToast(capacityMinMessage(currentCapacity, requiredMin));
+      return;
+    }
+    const autoCapacity = num > 0 ? capacityForAmount(num) : null;
+    const nextCapacity = autoCapacity && autoCapacity !== currentCapacity ? autoCapacity : null;
+
     const fDigits = (drawerFollowup.contactPhone || '').replace(/\D/g, '').slice(-10);
     const resolvedContactId = drawerFollowup.contactId || matchingLead?.id || matchingCustomer?.id;
     const allDeals = storageService.getDeals(tenant?.id) || [];
@@ -785,6 +806,7 @@ export const FollowupsPage: React.FC = () => {
         customFields: {
           ...(matchingLead.customFields || {}),
           investmentAmount: cleanStr,
+          ...(nextCapacity ? { investmentCapacity: nextCapacity } : {}),
         },
       };
       try {
@@ -803,6 +825,7 @@ export const FollowupsPage: React.FC = () => {
         customFields: {
           ...(matchingCustomer.customFields || {}),
           investmentAmount: cleanStr,
+          ...(nextCapacity ? { investmentCapacity: nextCapacity } : {}),
         },
       };
       try {
@@ -836,9 +859,15 @@ export const FollowupsPage: React.FC = () => {
     }
 
     (drawerFollowup as any).investmentAmount = cleanStr;
+    if (nextCapacity) {
+      setCapacityValue(nextCapacity);
+      (drawerFollowup as any).investmentCapacity = nextCapacity;
+    }
 
     window.dispatchEvent(new Event('nexus_storage_updated'));
-    showToast('✓ Investment Amount saved successfully to server');
+    showToast(nextCapacity
+      ? `✓ Investment Amount saved. Investment Capacity changed to ${nextCapacity}`
+      : '✓ Investment Amount saved successfully to server');
     setIsEditingAmount(false);
   };
 
@@ -2647,21 +2676,23 @@ export const FollowupsPage: React.FC = () => {
                   title="Investment details"
                   storageKey="followup:investment"
                   summary={(capacityValue || investmentCapacity) && (capacityValue || investmentCapacity) !== '—' ? String(capacityValue || investmentCapacity) : 'Not specified'}
-                  actions={isIrm ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm btn-icon"
-                      title={isEditingCapacity ? 'Cancel edit' : 'Edit Investment Capacity'}
-                      style={{ width: 28, height: 28 }}
-                      onClick={() => setIsEditingCapacity(prev => !prev)}
-                    >
-                      <Pencil size={13} />
-                    </button>
-                  ) : undefined}
                 >
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div>
-                      <label htmlFor="followup-drawer-capacity" className="lead-detail-label">Investment Capacity:</label>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <label htmlFor="followup-drawer-capacity" className="lead-detail-label">Investment Capacity:</label>
+                        {isIrm && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm btn-icon"
+                            title={isEditingCapacity ? 'Cancel edit' : 'Edit Investment Capacity'}
+                            style={{ width: 28, height: 28 }}
+                            onClick={() => setIsEditingCapacity(prev => !prev)}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        )}
+                      </div>
                       {isEditingCapacity ? (
                         <div style={{ marginTop: 6 }}>
                           <select
@@ -2730,7 +2761,13 @@ export const FollowupsPage: React.FC = () => {
                             className="btn btn-ghost btn-sm btn-icon"
                             title={isEditingAmount ? 'Cancel edit' : 'Edit Investment Amount'}
                             style={{ width: 28, height: 28 }}
-                            onClick={() => setIsEditingAmount(prev => !prev)}
+                            onClick={() => {
+                              if (!isEditingAmount && !String(investmentAmountValue).trim()) {
+                                const startAt = capacityMinAmount(capacityValue || String(investmentCapacity || ''));
+                                if (startAt) setInvestmentAmountValue(String(startAt));
+                              }
+                              setIsEditingAmount(prev => !prev);
+                            }}
                           >
                             <Pencil size={13} />
                           </button>
@@ -2744,10 +2781,21 @@ export const FollowupsPage: React.FC = () => {
                             type="number"
                             className="form-input"
                             placeholder="e.g. 5000000"
+                            min={capacityMinAmount(capacityValue || String(investmentCapacity || '')) || undefined}
                             value={investmentAmountValue}
                             onChange={e => setInvestmentAmountValue(e.target.value)}
                             style={{ width: '100%', fontSize: 13, height: 36 }}
                           />
+                          {capacityMinAmount(capacityValue || String(investmentCapacity || '')) && (
+                            <div style={{ marginTop: 6, fontSize: 11, color: 'var(--text-secondary)' }}>
+                              Minimum {formatAmountInWords(capacityMinAmount(capacityValue || String(investmentCapacity || '')))} for the capacity "{capacityValue || String(investmentCapacity)}". A higher amount moves the capacity up automatically.
+                            </div>
+                          )}
+                          {formatAmountInWords(investmentAmountValue) && (
+                            <div style={{ marginTop: 6, fontSize: 12, fontWeight: 600, color: 'var(--primary-600)' }}>
+                              {formatAmountInWords(investmentAmountValue)}
+                            </div>
+                          )}
                           <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                             <button
                               type="button"

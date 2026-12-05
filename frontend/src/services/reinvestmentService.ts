@@ -94,8 +94,12 @@ export const reinvestmentService = {
     return act(`/reinvestment/requests/${id}/dismiss`, { note });
   },
 
-  /** Is this phone / e-mail already an investor, a KYC in progress or a customer? Never throws. */
-  async check(phone?: string, email?: string, pan?: string): Promise<ExistingContactMatch | null> {
+  /**
+   * Is this phone / e-mail already an investor, a KYC in progress or a customer? Never throws.
+   * Returns null when nobody matches, and undefined when the check itself could not be completed (so the caller can
+   * keep showing what it already knows instead of treating a failed request as "no match").
+   */
+  async check(phone?: string, email?: string, pan?: string): Promise<ExistingContactMatch | null | undefined> {
     try {
       const qs = new URLSearchParams();
       if (phone) qs.set('phone', phone);
@@ -103,9 +107,10 @@ export const reinvestmentService = {
       if (pan) qs.set('pan', pan);
       const res = await apiClient.get<any>(`/reinvestment/check?${qs.toString()}`);
       const data = res?.success ? (res.data as ExistingContactMatch) : null;
+      if (!res?.success) return undefined;
       return data && (data.matched || data.existingLead) ? data : null;
     } catch {
-      return null;
+      return undefined;
     }
   },
 

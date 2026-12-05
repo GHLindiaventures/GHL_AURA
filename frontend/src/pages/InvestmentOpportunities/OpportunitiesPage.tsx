@@ -49,6 +49,7 @@ import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 import './OpportunitiesPage.css';
 import { apiClient } from '../../services/apiClient';
 import { investmentService, type SuggestedAmount } from '../../services/investmentService';
+import { formatAmountInWords } from '../../utils/amountWords';
 
 // ─── Stage enum (full ordered list) ─────────────────────────────────────────
 const STAGES: InvestmentOpportunity['stage'][] = [
@@ -1781,6 +1782,11 @@ export const OpportunitiesPage: React.FC = () => {
                                     borderColor: amountError ? '#ef4444' : undefined,
                                   }}
                                 />
+                                {formatAmountInWords(amountInput) && (
+                                  <div style={{ marginTop: 6, fontSize: 12, fontWeight: 600, color: 'var(--primary-600)' }}>
+                                    {formatAmountInWords(amountInput)}
+                                  </div>
+                                )}
                               </div>
                               <button
                                 type="button"

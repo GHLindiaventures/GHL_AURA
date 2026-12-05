@@ -24,6 +24,7 @@ public static class PendingWorkReminders
 {
     public const string KycTitlePrefix = "KYC pending";
     public const string LeadTitlePrefix = "Lead needs a follow-up";
+    private const string KycStageName = "qualified_investor";
 
     private static readonly string[] ClosedLeadStatuses =
     {
@@ -75,6 +76,19 @@ public static class PendingWorkReminders
                 k.Id, k.InvestorId, k.InvestorName, k.Status, k.IrmId, k.CreatedAt, k.UpdatedAt, k.SubmittedAt, k.KycLinkSentAt,
             })
             .ToListAsync(ct);
+        // Only KYCs that are still on the KYC page (their deal is at the Qualified Investor / KYC stage) are reported,
+        // so the reminder never mentions someone the IRM cannot see in KYC.
+        var kycIds = rows.Select(r => r.Id).ToList();
+        var investorIdList = rows.Select(r => r.InvestorId).Distinct().ToList();
+        var dealLinks = await db.GhlDeals.AsNoTracking()
+            .Where(d => d.CompanyId == companyId && d.Stage == KycStageName &&
+                        ((d.KycId != null && kycIds.Contains(d.KycId.Value)) || (d.CustomerId != null && investorIdList.Contains(d.CustomerId.Value))))
+            .Select(d => new { d.KycId, d.CustomerId })
+            .ToListAsync(ct);
+        var kycOnPage = new HashSet<int>(dealLinks.Where(d => d.KycId.HasValue).Select(d => d.KycId!.Value));
+        var investorOnPage = new HashSet<int>(dealLinks.Where(d => d.CustomerId.HasValue).Select(d => d.CustomerId!.Value));
+        rows = rows.Where(r => kycOnPage.Contains(r.Id) || investorOnPage.Contains(r.InvestorId)).ToList();
+
         var investorIds = rows.Select(r => r.InvestorId).Distinct().ToList();
         var investorIrm = await db.Investors.AsNoTracking()
             .Where(i => i.CompanyId == companyId && investorIds.Contains(i.Id) && i.AssignedIrmId != null)

@@ -1,4 +1,5 @@
 import { formatDateYMD, getPresetDates } from '../../utils/dateUtils';
+import { formatAmountInWords } from '../../utils/amountWords';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Papa from 'papaparse';
 import {
@@ -833,9 +834,15 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
     if (phoneDigits.length < 10 && !validEmail) { setExistingContact(null); return; }
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      reinvestmentService.check(phoneDigits.length >= 10 ? formData.phone : undefined, validEmail ? email : undefined).then(m => {
-        if (!cancelled) setExistingContact(m);
-      });
+      const phoneArg = phoneDigits.length >= 10 ? formData.phone : undefined;
+      const emailArg = validEmail ? email : undefined;
+      void (async () => {
+        let m = await reinvestmentService.check(phoneArg, emailArg);
+        // The check could not be completed (network / token hiccup): try once more, and if it still fails keep the
+        // warning that is already on screen rather than making it vanish.
+        if (m === undefined && !cancelled) m = await reinvestmentService.check(phoneArg, emailArg);
+        if (!cancelled && m !== undefined) setExistingContact(m);
+      })();
     }, 600);
     return () => { cancelled = true; window.clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2656,6 +2663,11 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
               value={convertDealValue}
               onChange={e => setConvertDealValue(Number(e.target.value))}
             />
+            {formatAmountInWords(convertDealValue) && (
+              <div style={{ marginTop: 6, fontSize: 12, fontWeight: 600, color: 'var(--primary-600)' }}>
+                {formatAmountInWords(convertDealValue)}
+              </div>
+            )}
           </div>
 
           <div className="lead-convert-notice">

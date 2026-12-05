@@ -123,7 +123,8 @@ export const TopBar: React.FC<TopBarProps> = ({ onNavigate, onOpenQuickCreate })
     return { leads: scopedLeads, customers: scopedCustomers, deals: scopedDeals, plots: isIrm ? [] : plots, investors: scopedInvestors };
   }, [searchQuery, tenant?.id, enabledFeatures, user?.id, user?.name, user?.role?.code]);
 
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const unreadNotifications = notifications.filter(n => !n.read);
+  const unreadCount = unreadNotifications.length;
 
   const handleExport = async (moduleName: string) => {
     setIsExportModalOpen(false);
@@ -413,24 +414,33 @@ export const TopBar: React.FC<TopBarProps> = ({ onNavigate, onOpenQuickCreate })
                   <button
                     className="btn btn-ghost btn-sm"
                     style={{ fontSize: 11, padding: 0, color: 'var(--primary-600)' }}
-                    onClick={() => storageService.markAllNotificationsRead(tenant?.id, user?.id)}
+                    onClick={() => {
+                      // Save on the server (the list is reloaded from there); update the list at once so it feels instant.
+                      setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+                      notificationService.markAllRead().catch(() => {
+                        notificationService.getAll(tenant?.id).then(setNotifications).catch(() => {});
+                      });
+                    }}
                   >
                     Mark all read
                   </button>
                 </div>
 
                 <div className="topbar-notif-list">
-                  {notifications.length === 0 ? (
+                  {unreadNotifications.length === 0 ? (
                     <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 12 }}>
-                      No notifications for {tenant?.name}. You're all caught up!
+                      No unread notifications. You're all caught up!
                     </div>
                   ) : (
-                    notifications.map(n => (
+                    unreadNotifications.map(n => (
                       <div
                         key={n.id}
                         className={`btn-ghost topbar-notif-item ${!n.read ? 'unread' : ''}`}
                         onClick={() => {
-                          storageService.markNotificationRead(n.id);
+                          if (!n.read) {
+                            setNotifications(prev => prev.map(item => item.id === n.id ? { ...item, read: true } : item));
+                            notificationService.markRead(n.id).catch(() => {});
+                          }
                           if (n.link) onNavigate(n.link.replace('/', ''));
                           setIsNotifOpen(false);
                         }}
