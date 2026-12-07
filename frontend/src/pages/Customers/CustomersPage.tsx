@@ -238,7 +238,9 @@ export const CustomersPage: React.FC = () => {
 
   // Toast feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const showToast = (msg: string) => {
+  const [toastIsError, setToastIsError] = useState(false);
+  const showToast = (msg: string, isError = false) => {
+    setToastIsError(isError);
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   };
@@ -805,7 +807,7 @@ export const CustomersPage: React.FC = () => {
       showToast(`Successfully assigned ${assignedCount} customer(s) to ${selectedIrm.name}!`);
     } catch (err: any) {
       console.error('Failed to assign customers:', err);
-      showToast(err?.message || 'Failed to assign customer(s). Please try again.');
+      showToast(err?.message || 'Failed to assign customer(s). Please try again.', true);
     }
   };
 
@@ -848,7 +850,7 @@ export const CustomersPage: React.FC = () => {
       showToast(`Successfully confirmed auto-assignment for ${assignedCount} customer(s)!`);
     } catch (err: any) {
       console.error('Failed to auto-assign customers:', err);
-      showToast(err?.message || 'Failed to confirm auto-assignment. Please try again.');
+      showToast(err?.message || 'Failed to confirm auto-assignment. Please try again.', true);
     }
   };
 
@@ -1902,7 +1904,7 @@ export const CustomersPage: React.FC = () => {
                               loadData();
                             } catch (err: any) {
                               console.error('Failed to mark follow-up done:', err);
-                              showToast(err?.message || 'Failed to mark follow-up as done.');
+                              showToast(err?.message || 'Failed to mark follow-up as done.', true);
                             }
                           }}
                         >
@@ -2205,7 +2207,7 @@ export const CustomersPage: React.FC = () => {
             position: 'fixed',
             bottom: 24,
             right: 24,
-            backgroundColor: '#059669',
+            backgroundColor: toastIsError ? '#dc2626' : '#059669',
             color: '#fff',
             padding: '12px 20px',
             borderRadius: 8,
@@ -2218,7 +2220,7 @@ export const CustomersPage: React.FC = () => {
             fontWeight: 600,
           }}
         >
-          <CheckCircle size={18} /> {toastMessage}
+          {toastIsError ? <AlertCircle size={18} /> : <CheckCircle size={18} />} {toastMessage}
         </div>
       )}
     </div>

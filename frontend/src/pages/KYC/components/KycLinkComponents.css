@@ -816,17 +816,23 @@
 /* Tooltip */
 .kyc-stage-action-tooltip {
   position: absolute;
-  bottom: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%) translateY(4px);
+  /* Opens below the icon: above it the table header covers it */
+  top: calc(100% + 6px);
+  /* Starts at the icon and wraps, so a long text stays inside the cell instead of being cut off on the left */
+  left: 0;
+  width: max-content;
+  max-width: 200px;
+  text-align: left;
+  line-height: 1.35;
+  transform: translateY(-4px);
   background-color: var(--bg-card, #1e293b);
   color: var(--text-primary, #ffffff);
   border: 1px solid var(--border-base, rgba(255, 255, 255, 0.12));
   font-size: 11px;
   font-weight: 500;
-  padding: 4px 8px;
+  padding: 5px 9px;
   border-radius: 4px;
-  white-space: nowrap;
+  white-space: normal;
   pointer-events: none;
   opacity: 0;
   visibility: hidden;
@@ -839,5 +845,5 @@
 .kyc-stage-action-tooltip-wrapper:focus-within .kyc-stage-action-tooltip {
   opacity: 1;
   visibility: visible;
-  transform: translateX(-50%) translateY(0);
+  transform: translateY(0);
 }

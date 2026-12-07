@@ -392,6 +392,8 @@ export interface Followup {
   email?: string;
   contactType: 'lead' | 'customer' | 'investor';
   scheduledAt: string;
+  /** When the follow-up was created (set by the server). */
+  createdAt?: string;
   priority: 'Low' | 'Medium' | 'High';
   status: 'Pending' | 'Completed' | 'Cancelled';
   notes: string;

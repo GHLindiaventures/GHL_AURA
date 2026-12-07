@@ -30,6 +30,9 @@ public class IrmAllLeadItemDto
     public string? DealStage { get; set; }
     public string? InvestmentCapacity { get; set; }
     public string? PreferredAssetClass { get; set; }
+
+    /// <summary>True for the extra row that shows an open reinvestment enquiry of a lead that is already somewhere else (e.g. Investor 360).</summary>
+    public bool IsReinvestment { get; set; }
 }
 
 public class IrmAllLeadsSummaryDto

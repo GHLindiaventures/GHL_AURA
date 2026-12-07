@@ -70,6 +70,7 @@ export interface KycReviewData {
 
 export type CustomerKycStatus =
   | 'Verified'
+  | 'Previously Verified'
   | 'Completed'
   | 'Link Sent'
   | 'In Progress'

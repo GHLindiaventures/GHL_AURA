@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ClipboardCheck, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { saveLead as apiSaveLead, saveFollowup as apiSaveFollowup } from '../../services/ghlApiService';
+import { saveLead as apiSaveLead, saveFollowup as apiSaveFollowup, logCall as apiLogCall } from '../../services/ghlApiService';
 import { storageService } from '../../services/storageService';
 import type { Lead } from '../../types';
 
@@ -24,13 +24,15 @@ interface Props {
   lead: Lead;
   /** Called after the status was saved so the page can reload its lists. */
   onUpdated?: (updated: Lead) => void;
+  /** Module the update is made from; the "Other" page groups its records by it (my_leads, follow_up, kyc ...). */
+  callModule?: string;
 }
 
 /**
  * Lets a sales agent / IRM change a lead's status without making a call.
  * Same outcomes as the call wrap-up; the reason is recorded in the notes as a "manual update".
  */
-export const ManualStatusUpdate: React.FC<Props> = ({ lead, onUpdated }) => {
+export const ManualStatusUpdate: React.FC<Props> = ({ lead, onUpdated, callModule = 'my_leads' }) => {
   const { user } = useAuth();
   const roleCode = (user?.role?.code || (user as any)?.roleCode || '').toLowerCase();
   const isIrm = roleCode === 'irm';
@@ -109,6 +111,31 @@ export const ManualStatusUpdate: React.FC<Props> = ({ lead, onUpdated }) => {
           assignedAgentName: isIrm ? user.name : (lead.assignedAgentName || user.name),
           assignedRole: isIrm ? 'irm' : undefined,
         } as any);
+      }
+
+      // The "Other" page is built from call records whose outcome is "Other", so a manual update needs one too.
+      if (status === 'Other' && isIrm && user) {
+        try {
+          await apiLogCall({
+            id: `manual-${Date.now()}`,
+            companyId: String(lead.companyId || ''),
+            contactName: lead.name,
+            contactPhone: lead.phone,
+            direction: 'outbound',
+            duration: 0,
+            agentId: String(user.id),
+            agentName: user.name,
+            disposition: 'Other',
+            timestamp: new Date().toISOString(),
+            notes: `[Status update - no call] ${trimmed}`,
+            reason: trimmed,
+            callModule,
+            module: callModule,
+            leadId: String(lead.id),
+          } as any);
+        } catch (e) {
+          console.warn('[ManualStatusUpdate] could not add the lead to Other:', e);
+        }
       }
 
       try { storageService.saveLead(saved || updated); } catch { /* local cache is optional */ }

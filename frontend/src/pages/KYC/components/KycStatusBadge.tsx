@@ -21,6 +21,7 @@ export type CustomerKycStatus =
   | 'Submitted'
   | 'Under Verification'
   | 'Verified'
+  | 'Previously Verified'
   | 'Completed'
   | 'Rejected'
   | 'Needs Correction'
@@ -34,6 +35,25 @@ interface KycStatusBadgeProps {
 
 export const KycStatusBadge: React.FC<KycStatusBadgeProps> = ({ status }) => {
   switch (status) {
+    case 'Previously Verified':
+      return (
+        <span
+          className="kyc-link-badge"
+          style={{
+            background: 'rgba(245, 158, 11, 0.12)',
+            color: '#b45309',
+            borderColor: 'rgba(245, 158, 11, 0.35)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            fontWeight: 600,
+          }}
+          title="Verified in an earlier investment. It needs to be confirmed again for this one."
+        >
+          <Clock size={11} />
+          Earlier KYC - confirm
+        </span>
+      );
     case 'Assisted Draft':
       return (
         <span

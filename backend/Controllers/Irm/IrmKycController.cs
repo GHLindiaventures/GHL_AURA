@@ -441,6 +441,40 @@ public class IrmKycController : ControllerBase
         return Ok(result);
     }
 
+    public class ReverifyKycRequest
+    {
+        /// <summary>true: reuse the earlier details and documents and send them for verification again; false: start a fresh KYC.</summary>
+        public bool UseExisting { get; set; }
+
+        /// <summary>The deal (reinvestment round) that is waiting for this decision.</summary>
+        public int? DealId { get; set; }
+    }
+
+    /// <summary>Reinvestment: decide whether the earlier approved KYC data / documents are reused. Never verifies by itself.</summary>
+    [HttpPost("{id:int}/reverify")]
+    [Authorize]
+    public async Task<IActionResult> Reverify(int id, [FromBody] ReverifyKycRequest request, CancellationToken ct)
+    {
+        if (User.IsGhlAdmin())
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<bool>.ErrorResponse("Access denied: GHL Admin has read-only access to IRM KYC records."));
+        }
+
+        var role = (User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role") ?? "").ToLowerInvariant();
+        var isPlatformAdmin = role == "admin" || role == "ghl_admin" || role == "super_admin" || role == "company_admin";
+        var companyId = User.GetCompanyId(0);
+        if (companyId <= 0 && isPlatformAdmin) companyId = 1;
+        if (companyId <= 0)
+            return Unauthorized();
+
+        var userId = User.GetUserId();
+        var result = await _kycService.RequestReverificationAsync(id, companyId, isPlatformAdmin ? null : userId, request?.UseExisting ?? false, request?.DealId, ct);
+        if (!result.Success)
+            return BadRequest(result);
+
+        return Ok(result);
+    }
+
     [HttpPost("otp/send")]
     [AllowAnonymous]
     [EnableRateLimiting("otp")]

@@ -51,6 +51,10 @@ interface LeadDetailDrawerContentProps {
   hideAutoNotes?: boolean;
   /** Optional — when provided, renders only the specified sections */
   sectionsOnly?: ('callRecordings' | 'summary' | 'details' | 'consultations')[];
+  /** Replaces the heading of the call recordings card (e.g. "Earlier calls (before reinvestment)"). */
+  callsTitle?: string;
+  /** Show exactly the calls passed in (an empty list stays empty) instead of falling back to every call of the contact. */
+  callsOnly?: boolean;
   /** Optional — explicitly provided call records */
   calls?: CallRecord[];
   /** Optional — explicitly provided lead entity */
@@ -70,6 +74,8 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
   consultationHistory,
   hideAutoNotes = false,
   sectionsOnly,
+  callsTitle,
+  callsOnly,
   calls,
   lead,
   onStatusUpdated,
@@ -110,7 +116,9 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
   })();
 
   // ── Call history lookup ──────────────────────────────────────────────────────
-  const allCalls = (calls && calls.length > 0 ? calls : null) || (apiCalls.length > 0 ? apiCalls : null) || storageService.getCalls(tenantId) || [];
+  const allCalls = callsOnly
+    ? (calls || [])
+    : (calls && calls.length > 0 ? calls : null) || (apiCalls.length > 0 ? apiCalls : null) || storageService.getCalls(tenantId) || [];
   const fPhoneDigits = (contactPhone || '').replace(/\D/g, '').slice(-10);
 
   const selectedCalls = allCalls.filter(c => {
@@ -542,8 +550,8 @@ export const LeadDetailDrawerContent: React.FC<LeadDetailDrawerContentProps> = (
       {/* ── Call Recordings ────────────────────────────────────────────── */}
       {(!sectionsOnly || sectionsOnly.includes('callRecordings')) && (
         <CollapsibleCard
-          title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><Phone size={15} color="var(--primary-600)" /> Call recordings</span>}
-          storageKey="drawer:calls"
+          title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><Phone size={15} color="var(--primary-600)" /> {callsTitle || 'Call recordings'}</span>}
+          storageKey={callsTitle ? "drawer:calls-earlier" : "drawer:calls"}
           summary={`${selectedCalls.length} ${selectedCalls.length === 1 ? 'call' : 'calls'}`}
         >
 

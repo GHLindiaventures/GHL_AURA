@@ -924,7 +924,12 @@ public class LeadService : ILeadService
         {
             var callerRole = (_currentUser.Role ?? string.Empty).ToLowerInvariant();
             var canReassignToOthers = callerRole is "company_admin" or "super_admin" or "admin" or "sales_manager";
-            if (!canReassignToOthers && dto.AssignedAgentId.Value != _currentUser.UserId)
+            // A sales executive may hand an Interested lead over to an IRM.
+            var isInterestedHandover = callerRole == "sales_executive"
+                && (lead.Status == "Interested" || dto.Status == "Interested")
+                && await _context.Users.AnyAsync(u => u.Id == dto.AssignedAgentId.Value
+                    && u.CompanyId == lead.CompanyId && u.Role != null && u.Role.Code == "irm", ct);
+            if (!canReassignToOthers && !isInterestedHandover && dto.AssignedAgentId.Value != _currentUser.UserId)
                 return ApiResponse<LeadResponseDto>.FailureResult("Only an admin or manager can assign this lead to another user.");
 
             var validTarget = await _context.Users.AnyAsync(u =>

@@ -29,6 +29,8 @@ export interface IrmAllLeadItem {
   dealStage?: string;
   investmentCapacity?: string;
   preferredAssetClass?: string;
+  /** Extra row for an open reinvestment enquiry of a lead that is already in another stage. */
+  isReinvestment?: boolean;
 }
 
 export interface IrmAllLeadsSummary {

@@ -1782,11 +1782,6 @@ export const OpportunitiesPage: React.FC = () => {
                                     borderColor: amountError ? '#ef4444' : undefined,
                                   }}
                                 />
-                                {formatAmountInWords(amountInput) && (
-                                  <div style={{ marginTop: 6, fontSize: 12, fontWeight: 600, color: 'var(--primary-600)' }}>
-                                    {formatAmountInWords(amountInput)}
-                                  </div>
-                                )}
                               </div>
                               <button
                                 type="button"
@@ -1810,6 +1805,12 @@ export const OpportunitiesPage: React.FC = () => {
                                 <CheckCircle size={13} /> Confirm
                               </button>
                             </div>
+
+                            {formatAmountInWords(amountInput) && (
+                              <div style={{ marginTop: 6, fontSize: 12, fontWeight: 600, color: 'var(--primary-600)' }}>
+                                {formatAmountInWords(amountInput)}
+                              </div>
+                            )}
 
                             {amountError && (
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12, color: '#ef4444', fontWeight: 500 }}>

@@ -852,12 +852,20 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ onNavigate }) => {
     if (!existingContact) return;
     if (!(formData.name || '').trim()) { showToast('Enter the name first.'); return; }
     setIsSendingReinvestment(true);
+    // What the person is asking for this time travels with the request, so the IRM sees the latest details in the
+    // follow-up and not only what was recorded on the earlier lead.
+    const cf: any = formData.customFields || {};
+    const latest = [
+      cf.investmentCapacity ? 'Investment capacity: ' + cf.investmentCapacity : '',
+      (cf.assetClass || cf.preferredAssetClass) ? 'Asset class: ' + (cf.assetClass || cf.preferredAssetClass) : '',
+    ].filter(Boolean).join('; ');
+    const enquiryMessage = [latest ? 'Latest enquiry - ' + latest + '.' : '', (formData.notes || '').trim()].filter(Boolean).join(' ');
     const res = await reinvestmentService.createRequest({
       name: (formData.name || '').trim(),
       phone: formData.phone,
       email: formData.email,
       city: formData.location,
-      message: formData.notes,
+      message: enquiryMessage || undefined,
       source: 'Manual',
     });
     setIsSendingReinvestment(false);

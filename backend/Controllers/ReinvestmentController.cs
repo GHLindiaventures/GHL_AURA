@@ -255,6 +255,22 @@ public class ReinvestmentController : ControllerBase
         if (!string.IsNullOrWhiteSpace(dto.Note)) noteParts.Add("Admin note: " + dto.Note.Trim());
         var notes = string.Join(" ", noteParts);
 
+        // The enquiry may carry only part of the contact (e.g. just "+91" and an e-mail): fill the gaps from the investor on record
+        var contactPhone = req.Phone ?? string.Empty;
+        var contactEmail = req.Email;
+        if (req.InvestorId.HasValue)
+        {
+            var onRecord = await _db.Investors.AsNoTracking()
+                .Where(i => i.Id == req.InvestorId.Value && i.CompanyId == companyId)
+                .Select(i => new { i.Phone, i.Email })
+                .FirstOrDefaultAsync(ct);
+            if (onRecord != null)
+            {
+                if (contactPhone.Count(char.IsDigit) < 10 && !string.IsNullOrWhiteSpace(onRecord.Phone)) contactPhone = onRecord.Phone;
+                if (string.IsNullOrWhiteSpace(contactEmail) && !string.IsNullOrWhiteSpace(onRecord.Email)) contactEmail = onRecord.Email;
+            }
+        }
+
         var contactType = req.InvestorId.HasValue ? "investor" : req.CustomerId.HasValue ? "customer" : "lead";
         var contactId = req.InvestorId?.ToString() ?? req.CustomerId?.ToString() ?? string.Empty;
         _db.Followups.Add(new Followup
@@ -269,8 +285,8 @@ public class ReinvestmentController : ControllerBase
             ContactId = contactId,
             ContactType = contactType,
             ContactName = req.Name,
-            ContactPhone = req.Phone ?? string.Empty,
-            ContactEmail = req.Email,
+            ContactPhone = contactPhone,
+            ContactEmail = contactEmail,
             ScheduledAt = now,
             Priority = "High",
             Status = FollowupStatus.Pending,

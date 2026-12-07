@@ -17,4 +17,9 @@ public interface IKycService
     Task<ApiResponse<List<KycListDto>>> GetAllAsync(int companyId, string? status, int? irmId, CancellationToken ct = default);
     Task<ApiResponse<KycDto>> SaveAssistedKycAsync(int companyId, int irmId, SubmitKycDto dto, CancellationToken ct = default);
     Task<ApiResponse<bool>> RevokeKycLinkAsync(int id, int companyId, int? irmId, CancellationToken ct = default);
+    /// <summary>
+    /// A returning investor (reinvestment) whose earlier KYC was approved: the IRM decides whether the old details and documents
+    /// are reused. Either way the KYC is NOT verified automatically - it goes back for verification (reuse) or back to draft (fresh).
+    /// </summary>
+    Task<ApiResponse<bool>> RequestReverificationAsync(int id, int companyId, int? irmId, bool useExisting, int? dealId = null, CancellationToken ct = default);
 }

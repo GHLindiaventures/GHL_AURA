@@ -175,7 +175,11 @@ export async function getDeals(companyId?: string): Promise<Deal[]> {
       const isLocalDraft = String(ld.id).startsWith('deal-') || String(ld.id).startsWith('d-');
       const ldPhone = (ld.phone || '').replace(/\D/g, '').slice(-10);
       const matchesServer = serverIds.has(String(ld.id)) || (ldPhone && serverPhones.has(ldPhone));
-      return isLocalDraft && !matchesServer;
+      // "deal-kyc-1733400000000": the id carries the time it was made. A draft the server never received within
+      // 10 minutes is a leftover, not work in progress.
+      const madeAt = Number(String(ld.id).match(/(\d{12,})$/)?.[1] || 0);
+      const isStale = madeAt > 0 && Date.now() - madeAt > 10 * 60 * 1000;
+      return isLocalDraft && !matchesServer && !isStale;
     });
 
     const combined = [...apiDeals, ...offlineOnly];
@@ -703,8 +707,10 @@ function mapFollowup(f: Record<string, any>): Followup {
     contactId: f.contactId ?? '',
     contactName: f.contactName ?? '',
     contactPhone: f.contactPhone ?? '',
+    contactEmail: f.contactEmail ?? f.email ?? undefined,
     contactType: f.contactType ?? 'lead',
     scheduledAt: f.scheduledAt ?? new Date().toISOString(),
+    createdAt: f.createdAt ?? undefined,
     priority: f.priority ?? 'Medium',
     status: f.status ?? 'Pending',
     notes: f.notes ?? '',
@@ -941,9 +947,23 @@ function mapCallRecord(c: Record<string, any>): CallRecord {
   };
 }
 
+/**
+ * Some call records are only markers that keep the Other / module bookkeeping right (a manual status update,
+ * a contact moved back from Other). No call happened, so they are not shown as calls anywhere.
+ */
+export function isStatusMarkerCall(c: { notes?: string; duration?: number; twilioCallSid?: string; recordingUrl?: string }): boolean {
+  if (!c || c.twilioCallSid || c.recordingUrl) return false;
+  const n = c.notes || '';
+  return (
+    n.includes('[Status update - no call]') ||
+    /\[Moved back to [A-Za-z_ ]+( from Other Contacts by [^\]]*)?( on [^\]]*)?\]/.test(n) ||
+    /^Restored to (KYC verification|Follow-up|Opportunities) from Other Contacts\./.test(n)
+  );
+}
+
 export async function getCalls(companyId?: string): Promise<CallRecord[]> {
   const raw = await fetchAll<any>('/sales-executive/calls');
-  return raw.map(mapCallRecord);
+  return raw.map(mapCallRecord).filter(c => !isStatusMarkerCall(c));
 }
 
 export function unblockOtherRecord(identifiers: {
@@ -1418,9 +1438,13 @@ export async function transitionFollowupToKyc(options: TransitionFollowupToKycOp
     allDeals = storageService.getDeals(options.tenantId) || [];
   }
 
+  // A deal that is already converted / won is an earlier, completed investment: it stays as it is, and a reinvestment
+  // gets a deal of its own. Only an open deal of the same contact is reused.
   const existingDeal = allDeals.find(d =>
-    (d.customerId && d.customerId === resolvedContactId) ||
-    (d.phone && fDigits && (d.phone || '').replace(/\D/g, '').slice(-10) === fDigits)
+    d.stage !== 'converted' && d.stage !== 'won' && (
+      (d.customerId && d.customerId === resolvedContactId) ||
+      (d.phone && fDigits && (d.phone || '').replace(/\D/g, '').slice(-10) === fDigits)
+    )
   );
 
   const numVal = options.investmentAmount
@@ -1447,7 +1471,9 @@ export async function transitionFollowupToKyc(options: TransitionFollowupToKycOp
     priority: options.followupPriority || 'High',
     ...(options.preferredAssetClass && options.isPrefConfirmed ? { preferredAssetClass: options.preferredAssetClass } : {}),
     ...(options.investmentAmount ? { investmentRange: String(options.investmentAmount) } : {}),
-  };
+    // A new KYC round never inherits "Verified" from an earlier one
+    kycStatus: 'Pending',
+  } as Deal;
 
   await saveDeal(kycDeal);
 

@@ -1024,6 +1024,112 @@ public class KycService : IKycService
         return ApiResponse<bool>.SuccessResponse(true, "KYC link has been revoked.");
     }
 
+    public async Task<ApiResponse<bool>> RequestReverificationAsync(int id, int companyId, int? irmId, bool useExisting, int? dealId = null, CancellationToken ct = default)
+    {
+        var kyc = await _kycRepo.GetByIdAsync(id, companyId, ct) ?? await _kycRepo.GetByInvestorIdAsync(id, companyId, ct);
+        if (kyc == null)
+            return ApiResponse<bool>.ErrorResponse("KYC record not found");
+
+        if (irmId.HasValue && irmId.Value > 0 && kyc.IrmId.HasValue && kyc.IrmId.Value != irmId.Value)
+            return ApiResponse<bool>.ErrorResponse("Access denied: You can only update KYC records assigned to you.");
+
+        if (kyc.Status != KycStatus.Approved)
+            return ApiResponse<bool>.ErrorResponse("Only an approved KYC can be reused for a reinvestment.");
+
+        var user = irmId.HasValue ? await _db.Users.FindAsync(new object[] { irmId.Value }, ct) : null;
+        var actor = user?.Name ?? (irmId.HasValue ? $"User #{irmId}" : "Admin");
+        var stamp = DateTime.UtcNow;
+
+        // The earlier approval is kept in the remarks for history; the record itself is no longer "verified".
+        var history = $"[{stamp:dd/MM/yyyy}] Reinvestment: earlier KYC (verified by {kyc.VerifiedBy ?? "IRM"} on {(kyc.VerifiedAt ?? kyc.ReviewedAt)?.ToString("dd/MM/yyyy") ?? "n/a"}) " +
+                      (useExisting
+                          ? $"reused by {actor} - sent for verification again."
+                          : $"not reused - {actor} asked for a fresh KYC.");
+        kyc.Remarks = string.IsNullOrWhiteSpace(kyc.Remarks) ? history : kyc.Remarks + "\n" + history;
+
+        kyc.VerifiedBy = null;
+        kyc.VerifiedAt = null;
+        kyc.ReviewedAt = null;
+        kyc.ReviewedByIrmId = null;
+        kyc.ReviewRemarks = null;
+        kyc.Status = useExisting ? KycStatus.PendingReview : KycStatus.Draft;
+        kyc.SubmittedAt = useExisting ? stamp : null;
+        if (!useExisting)
+        {
+            kyc.KycLinkSent = false;
+            kyc.KycLinkSentAt = null;
+
+            // A fresh KYC is a new KYC: the earlier details and documents are not carried over (only name, phone and e-mail stay).
+            kyc.Occupation = string.Empty;
+            kyc.PanNumber = string.Empty;
+            kyc.NameAsPerPan = kyc.InvestorName;
+            kyc.AadhaarNumber = string.Empty;
+            kyc.DateOfBirth = string.Empty;
+            kyc.FatherName = string.Empty;
+            kyc.AddressLine1 = string.Empty;
+            kyc.AddressLine2 = string.Empty;
+            kyc.State = string.Empty;
+            kyc.Pincode = string.Empty;
+            kyc.BankName = string.Empty;
+            kyc.AccountNumber = string.Empty;
+            kyc.IfscCode = string.Empty;
+            kyc.DematAccountNumber = string.Empty;
+            kyc.DpId = null;
+            kyc.NomineesJson = "[]";
+            kyc.PanDocumentUrl = null;
+            kyc.AadhaarDocumentUrl = null;
+            kyc.BankChequeUrl = null;
+            kyc.DematDocumentUrl = null;
+            kyc.PhotoUrl = null;
+            kyc.SignatureUrl = null;
+            kyc.SectionVerificationsJson = null;
+            kyc.FlaggedSectionsJson = null;
+            kyc.CustomerConsentObtained = false;
+            kyc.CustomerConsentTimestamp = null;
+            kyc.CustomerConsentDetails = null;
+        }
+        kyc.UpdatedAt = stamp;
+        await _kycRepo.UpdateAsync(kyc, ct);
+
+        // The deal(s) of this KYC follow it back to "not verified"
+        // (the deal of this reinvestment round is linked to the KYC it reuses / restarts)
+        var deals = await _db.GhlDeals
+            .Where(d => d.CompanyId == companyId && (d.KycId == kyc.Id || (dealId.HasValue && d.Id == dealId.Value)))
+            .ToListAsync(ct);
+        foreach (var d in deals)
+        {
+            d.KycId = kyc.Id;
+            d.KycStatus = useExisting ? "PendingReview" : "Pending";
+            d.UpdatedAt = stamp;
+        }
+
+        try
+        {
+            _db.AuditLogs.Add(new AuditLog
+            {
+                CompanyId = companyId,
+                Action = useExisting ? "KYC_REUSE_FOR_REINVESTMENT" : "KYC_FRESH_FOR_REINVESTMENT",
+                EntityType = "InvestorKyc",
+                EntityId = kyc.Id.ToString(),
+                Details = history,
+                ActorName = actor,
+                ActorEmail = user?.Email ?? string.Empty,
+                Timestamp = stamp,
+                Module = "KYC",
+                Status = "success",
+            });
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[RequestReverificationAsync] Audit log / deal update failed: {Message}", ex.Message);
+        }
+
+        return ApiResponse<bool>.SuccessResponse(true, useExisting
+            ? "Previous KYC details and documents are reused. The KYC is waiting for verification again."
+            : "A fresh KYC has been requested.");
+    }
+
     private static KycListDto MapToListDto(InvestorKyc k) => new()
     {
         Id = k.Id,

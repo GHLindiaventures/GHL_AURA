@@ -257,6 +257,11 @@ export const AllLeadsPage: React.FC<AllLeadsPageProps> = ({ onNavigate }) => {
         <div className="all-leads-contact-cell">
           <div className="all-leads-name-row">
             <span className="all-leads-investor-name">{lead.name}</span>
+            {lead.isReinvestment && (
+              <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: 'rgba(245,158,11,0.15)', color: '#b45309' }}>
+                Reinvestment
+              </span>
+            )}
             {lead.location && lead.location !== '—' ? (
               <span className="all-leads-location-badge">
                 <MapPin size={11} />
@@ -502,7 +507,7 @@ export const AllLeadsPage: React.FC<AllLeadsPageProps> = ({ onNavigate }) => {
       <DataTable
         data={filteredLeads}
         columns={columns}
-        keyExtractor={item => String(item.id)}
+        keyExtractor={item => `${item.id}${item.isReinvestment ? '-reinvestment' : ''}`}
         searchPlaceholder="Search by investor, phone, city, agent..."
         searchFilter={(lead, q) => {
           const query = q.toLowerCase();

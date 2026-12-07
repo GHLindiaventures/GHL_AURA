@@ -42,6 +42,7 @@ import { KycRowActionsMenu } from './components/KycRowActionsMenu';
 import { KycReviewDrawer } from './components/KycReviewDrawer';
 import { KycVerifyModal } from './components/KycVerifyModal';
 import { KycStageActionDropdown } from './components/KycStageActionDropdown';
+import { ActionTip } from './components/ActionTip';
 import { PERMISSIONS } from '../../constants/permissions';
 import { Deal, DealActivity, DocumentItem, Lead, Customer } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -327,6 +328,9 @@ const GhlIrmKycView: React.FC = () => {
 
   // KYC Link Feature State
   const [sendLinkDeal, setSendLinkDeal] = useState<Deal | null>(null);
+  // Reinvestment: ask whether the earlier approved KYC details / documents are reused (never verified automatically)
+  const [reuseKycDeal, setReuseKycDeal] = useState<Deal | null>(null);
+  const [isReusingKyc, setIsReusingKyc] = useState<boolean>(false);
   const [reviewDeal, setReviewDeal] = useState<Deal | null>(null);
   const [dbKycs, setDbKycs] = useState<Record<string, any>>({});
   const [kycSyncWarning, setKycSyncWarning] = useState<string | null>(null);
@@ -383,6 +387,39 @@ const GhlIrmKycView: React.FC = () => {
     } catch {
       setKycSyncWarning('Network error: Live KYC synchronization failed. Retaining cached records.');
       setIsLiveKycLoaded(false);
+    }
+  };
+
+  const handleReverifyDecision = async (useExisting: boolean) => {
+    if (!reuseKycDeal) return;
+    const rec = findBackendKyc(reuseKycDeal, dbKycs, tenant?.id);
+    if (!rec?.id) {
+      showToast('The earlier KYC record could not be found.');
+      return;
+    }
+    setIsReusingKyc(true);
+    try {
+      const res = await apiClient.fetchRaw(`/irm/kyc/${rec.id}/reverify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          useExisting,
+          dealId: /^\d+$/.test(String(reuseKycDeal.id)) ? Number(reuseKycDeal.id) : undefined,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        showToast(json?.message || 'Could not update the KYC. Please try again.');
+        return;
+      }
+      showToast(json.message || (useExisting ? 'Sent for verification again.' : 'A fresh KYC has been requested.'));
+      setReuseKycDeal(null);
+      await refreshDbKycs();
+      void loadData();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not update the KYC.');
+    } finally {
+      setIsReusingKyc(false);
     }
   };
 
@@ -671,7 +708,8 @@ const GhlIrmKycView: React.FC = () => {
   }, [selectedCustomerDeal, viewMode]);
 
   const handleExitFlow = () => {
-    if (isAssistedFlow && selectedDeal) {
+    // Opening the assisted form and closing it again must not create a KYC record or mark the deal "Assisted Draft"
+    if (isAssistedFlow && selectedDeal && isKycFormEdited()) {
       void handleSaveDraft(false);
     }
     setViewMode('table');
@@ -695,8 +733,17 @@ const GhlIrmKycView: React.FC = () => {
   }, [viewMode]);
 
   // Helper to open the 5-step wizard prefilled with deal info
+  const initialKycFormJson = useRef<string>('');
+  const isKycFormEdited = () => JSON.stringify(formData) !== initialKycFormJson.current;
+
   const startKycFlow = (deal?: Deal, targetStep?: 1 | 2 | 3 | 4 | 5, isAssisted?: boolean) => {
     const targetDeal = deal || selectedCustomerDeal || null;
+
+    // A returning investor: the earlier KYC details and documents are used only if the IRM says so. Ask first.
+    if (targetDeal && resolveCustomerKycStatus(targetDeal) === 'Previously Verified') {
+      setReuseKycDeal(targetDeal);
+      return;
+    }
     setSelectedDeal(targetDeal);
     if (!isAssisted) {
       if (targetDeal) setSelectedCustomerDeal(targetDeal);
@@ -724,6 +771,8 @@ const GhlIrmKycView: React.FC = () => {
       savedKycData,
       blankForm: BLANK_KYC_FORM,
     });
+    // Remember what the form looked like when it was opened, so closing it without typing anything saves nothing
+    initialKycFormJson.current = JSON.stringify(initialForm);
 
     const draftMetaJson = targetDeal ? localStorage.getItem(`nexus_kyc_draft_${targetDeal.id}`) : null;
     const { resumeStep, lastSavedDraftAt } = resolveKycResumeStep(targetStep, draftMetaJson);
@@ -1163,7 +1212,7 @@ const GhlIrmKycView: React.FC = () => {
   const handleBack = () => {
     setFormErrors({});
     setValidationErrorSummary(null);
-    if (isAssistedFlow && selectedDeal) {
+    if (isAssistedFlow && selectedDeal && isKycFormEdited()) {
       void handleSaveDraft(false);
     }
     if (currentStep > 1) {
@@ -1605,6 +1654,26 @@ const GhlIrmKycView: React.FC = () => {
           return <KycStatusPill status={status} />;
         }
 
+        // Returning investor: the earlier KYC was approved in a previous round. Ask before anything is reused.
+        if (status === 'Previously Verified') {
+          return (
+            <button
+              type="button"
+              className="kyc-advance-btn"
+              style={{ backgroundColor: 'rgba(245,158,11,0.15)', color: '#b45309', border: '1px solid rgba(245,158,11,0.45)' }}
+              title="This investor already has an approved KYC from an earlier investment. Choose whether to reuse it."
+              onClick={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                setReuseKycDeal(deal);
+              }}
+            >
+              <span>Review earlier KYC</span>
+              <ArrowRight size={13} />
+            </button>
+          );
+        }
+
         // IRM-verified: show prominent "Move to Opportunity" action button directly in the row
         if (status === 'Verified') {
           return (
@@ -1631,7 +1700,7 @@ const GhlIrmKycView: React.FC = () => {
               className="kyc-stage-action-group"
               style={{ display: 'inline-flex', alignItems: 'center' }}
             >
-              <div className="kyc-stage-action-tooltip-wrapper">
+              <ActionTip label="Assisted KYC submitted — awaiting IRM verification">
                 <button
                   type="button"
                   className="kyc-stage-action-btn"
@@ -1654,14 +1723,7 @@ const GhlIrmKycView: React.FC = () => {
                 >
                   <UserCheck size={14} />
                 </button>
-                <span
-                  className="kyc-stage-action-tooltip"
-                  role="tooltip"
-                  style={{ whiteSpace: 'nowrap' }}
-                >
-                  Assisted KYC submitted — awaiting IRM verification
-                </span>
-              </div>
+              </ActionTip>
             </div>
           );
         }
@@ -1686,12 +1748,11 @@ const GhlIrmKycView: React.FC = () => {
             <div
               className="kyc-stage-action-group"
             >
-              <div className="kyc-stage-action-tooltip-wrapper">
+              <ActionTip label="Resume Draft">
                 <button
                   type="button"
                   className="kyc-stage-action-btn kyc-stage-action-btn--draft"
                   aria-label="Resume Draft"
-                  title="Resume Draft"
                   onClick={(e) => {
                     e.stopPropagation();
                     e.preventDefault();
@@ -1700,17 +1761,13 @@ const GhlIrmKycView: React.FC = () => {
                 >
                   <Clock size={13} />
                 </button>
-                <span className="kyc-stage-action-tooltip" role="tooltip">
-                  Resume Draft
-                </span>
-              </div>
+              </ActionTip>
 
-              <div className="kyc-stage-action-tooltip-wrapper">
+              <ActionTip label="Send KYC Link">
                 <button
                   type="button"
                   className="kyc-stage-action-btn kyc-stage-action-btn--link"
                   aria-label="Send KYC Link"
-                  title="Send KYC Link"
                   onClick={(e) => {
                     e.stopPropagation();
                     e.preventDefault();
@@ -1720,10 +1777,7 @@ const GhlIrmKycView: React.FC = () => {
                 >
                   <Send size={13} />
                 </button>
-                <span className="kyc-stage-action-tooltip" role="tooltip">
-                  Send KYC Link
-                </span>
-              </div>
+              </ActionTip>
             </div>
           );
         }
@@ -3716,6 +3770,39 @@ const GhlIrmKycView: React.FC = () => {
           formatCurrency={formatCurrency}
         />
       )}
+
+      {/* Reinvestment: reuse the earlier KYC details and documents? */}
+      <Modal
+        isOpen={!!reuseKycDeal}
+        onClose={() => { if (!isReusingKyc) setReuseKycDeal(null); }}
+        title="Earlier KYC found"
+        subtitle={reuseKycDeal?.customerName || ''}
+        maxWidth={520}
+        footer={
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, width: '100%' }}>
+            <button type="button" className="btn btn-secondary" disabled={isReusingKyc} onClick={() => void handleReverifyDecision(false)}>
+              No, start a fresh KYC
+            </button>
+            <button type="button" className="btn btn-primary" disabled={isReusingKyc} onClick={() => void handleReverifyDecision(true)}>
+              {isReusingKyc ? 'Working...' : 'Yes, use the earlier details and documents'}
+            </button>
+          </div>
+        }
+      >
+        <div style={{ fontSize: 13.5, lineHeight: 1.6 }}>
+          <p style={{ margin: 0 }}>
+            This investor already completed KYC for an earlier investment. Do you want to use the details and documents that
+            were uploaded then?
+          </p>
+          <ul style={{ margin: '12px 0 0', paddingLeft: 18, color: 'var(--text-secondary)' }}>
+            <li><strong>Yes:</strong> the earlier details and documents are reused and the KYC goes for verification again.</li>
+            <li><strong>No:</strong> the KYC starts again, so the customer or IRM fills it in afresh.</li>
+          </ul>
+          <p style={{ margin: '12px 0 0', color: 'var(--text-secondary)' }}>
+            Either way it is not verified automatically. You review and verify it again.
+          </p>
+        </div>
+      </Modal>
 
       {/* Send Customer KYC Link Modal */}
       <SendKycLinkModal

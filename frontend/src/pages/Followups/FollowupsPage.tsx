@@ -2500,11 +2500,22 @@ export const FollowupsPage: React.FC = () => {
 
             const resolvedContactId = drawerFollowup.contactId || matchingLead?.id || matchingCustomer?.id;
             const resolvedContactType = drawerFollowup.contactType || (matchingCustomer ? 'customer' : 'lead');
+            // Reinvestment follow-up: calls from this enquiry on are new; the earlier ones stay, but separate.
+            const reinvestmentCalls = (drawerFollowup.notes || '').startsWith('[Reinvestment]')
+              ? (() => {
+                  const startedAt = new Date(drawerFollowup.createdAt || drawerFollowup.scheduledAt).getTime() - 60_000;
+                  const at = (c: CallRecord) => new Date(c.timestamp).getTime();
+                  return {
+                    current: callsList.filter(c => at(c) >= startedAt),
+                    earlier: callsList.filter(c => at(c) < startedAt),
+                  };
+                })()
+              : null;
 
             return (
               <div className="followup-drawer-body">
                 {matchingLead && (
-                  <ManualStatusUpdate lead={matchingLead} onUpdated={() => { setDrawerFollowup(null); void loadData(); }} />
+                  <ManualStatusUpdate lead={matchingLead} callModule="follow_up" onUpdated={() => { setDrawerFollowup(null); void loadData(); }} />
                 )}
                 <DrawerSectionControls />
                 {/* Prominent Admin Representative Attribution Card */}
@@ -2961,6 +2972,7 @@ export const FollowupsPage: React.FC = () => {
                 <LeadNotesTimeline inquiry={inquiryMessage} notes={notesLog} storageScope="followup" />
 
                 {/* ── Call Recordings, Logged Calls & Transcripts (Agent + IRM) ── */}
+                {/* A reinvestment starts with its own, empty call history; calls made before it are shown separately below. */}
                 <LeadDetailDrawerContent
                   contactName={drawerFollowup.contactName}
                   contactPhone={drawerFollowup.contactPhone}
@@ -2968,7 +2980,8 @@ export const FollowupsPage: React.FC = () => {
                   contactType={resolvedContactType}
                   tenantId={tenant?.id}
                   tenantName={tenant?.name}
-                  calls={callsList}
+                  calls={reinvestmentCalls ? reinvestmentCalls.current : callsList}
+                  callsOnly={Boolean(reinvestmentCalls)}
                   lead={matchingLead}
                   onCall={canPlaceCalls(user) ? () =>
                     initiateCall(
@@ -2982,6 +2995,20 @@ export const FollowupsPage: React.FC = () => {
                   }
                   sectionsOnly={['callRecordings']}
                 />
+                {reinvestmentCalls && reinvestmentCalls.earlier.length > 0 && (
+                  <LeadDetailDrawerContent
+                    contactName={drawerFollowup.contactName}
+                    contactPhone={drawerFollowup.contactPhone}
+                    contactId={resolvedContactId}
+                    contactType={resolvedContactType}
+                    tenantId={tenant?.id}
+                    tenantName={tenant?.name}
+                    calls={reinvestmentCalls.earlier}
+                    callsOnly
+                    callsTitle="Earlier calls (before this reinvestment)"
+                    sectionsOnly={['callRecordings']}
+                  />
+                )}
               </div>
             );
           })()}

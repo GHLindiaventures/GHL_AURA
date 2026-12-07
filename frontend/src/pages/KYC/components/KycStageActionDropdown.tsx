@@ -1,6 +1,7 @@
 import React from 'react';
 import { Send, RefreshCw, UserCheck, Clock } from 'lucide-react';
 import { Deal } from '../../../types';
+import { ActionTip } from './ActionTip';
 import './KycLinkComponents.css';
 
 interface KycStageActionDropdownProps {
@@ -28,12 +29,11 @@ export const KycStageActionDropdown: React.FC<KycStageActionDropdownProps> = ({
       onClick={e => e.stopPropagation()}
     >
       {/* Action 1: Send / Resend KYC Link Standalone Icon Button */}
-      <div className="kyc-stage-action-tooltip-wrapper">
+      <ActionTip label={linkLabel}>
         <button
           type="button"
           className="kyc-stage-action-btn kyc-stage-action-btn--link"
           aria-label={linkLabel}
-          title={linkLabel}
           onClick={(e) => {
             e.stopPropagation();
             e.preventDefault();
@@ -42,19 +42,15 @@ export const KycStageActionDropdown: React.FC<KycStageActionDropdownProps> = ({
         >
           {isResend ? <RefreshCw size={13} /> : <Send size={13} />}
         </button>
-        <span className="kyc-stage-action-tooltip" role="tooltip">
-          {linkLabel}
-        </span>
-      </div>
+      </ActionTip>
 
       {/* Action 2: Assisted KYC / Resume Draft Standalone Icon Button (IRM only) */}
       {isIrmRole && (
-        <div className="kyc-stage-action-tooltip-wrapper">
+        <ActionTip label={assistedLabel}>
           <button
             type="button"
             className={`kyc-stage-action-btn ${isDraft ? 'kyc-stage-action-btn--draft' : 'kyc-stage-action-btn--assisted'}`}
             aria-label={assistedLabel}
-            title={assistedLabel}
             onClick={(e) => {
               e.stopPropagation();
               e.preventDefault();
@@ -63,10 +59,7 @@ export const KycStageActionDropdown: React.FC<KycStageActionDropdownProps> = ({
           >
             {isDraft ? <Clock size={13} /> : <UserCheck size={14} />}
           </button>
-          <span className="kyc-stage-action-tooltip" role="tooltip">
-            {assistedLabel}
-          </span>
-        </div>
+        </ActionTip>
       )}
     </div>
   );

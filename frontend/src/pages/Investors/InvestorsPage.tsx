@@ -14,6 +14,7 @@ import { DocumentList } from '../../components/common/DocumentList';
 import { ErrorAlertBanner } from '../../components/common/ErrorAlertBanner';
 import { Investor360Modal } from './Investor360Modal';
 import { canPlaceCalls } from '../../utils/agentRoleUtils';
+import { capacityForAmount } from '../../utils/investmentCapacity';
 import { markRouteSeen, markSeenIds } from '../../components/layout/Sidebar';
 import { toast } from '../../context/ToastContext';
 import './InvestorsPage.css';
@@ -52,6 +53,9 @@ const BLANK_FORM: InvestorForm = {
 };
 
 // ─── Component ───────────────────────────────────────────────────────────────
+// One row per investment: an investor with a second converted deal (reinvestment) appears once for each deal.
+type InvestmentRow = Investor & { __deal?: Deal; __rowKey?: string; __investmentNo?: number };
+
 export const InvestorsPage: React.FC = () => {
   const { tenant, user } = useAuth();
   const { initiateCall } = useCall();
@@ -154,17 +158,18 @@ export const InvestorsPage: React.FC = () => {
     : investors;
 
   // Helper: locate matching deal for an investor record
-  const getMatchingDeal = (inv: Investor): Deal | undefined => {
+  const dealMatchesInvestor = (d: Deal, inv: Investor): boolean => {
     const fDigits = (inv.phone || '').replace(/\D/g, '').slice(-10);
-    return deals.find(d => {
-      if (d.customerId && String(d.customerId) === String(inv.id)) return true;
-      const dDigits = (d.phone || '').replace(/\D/g, '').slice(-10);
-      if (fDigits && dDigits && dDigits === fDigits) return true;
-      if (d.email && inv.email && d.email.trim().toLowerCase() === inv.email.trim().toLowerCase()) return true;
-      if ((!fDigits || !dDigits) && d.customerName && inv.name && d.customerName.trim().toLowerCase() === inv.name.trim().toLowerCase()) return true;
-      return false;
-    });
+    if (d.customerId && String(d.customerId) === String(inv.id)) return true;
+    const dDigits = (d.phone || '').replace(/\D/g, '').slice(-10);
+    if (fDigits && dDigits && dDigits === fDigits) return true;
+    if (d.email && inv.email && d.email.trim().toLowerCase() === inv.email.trim().toLowerCase()) return true;
+    if ((!fDigits || !dDigits) && d.customerName && inv.name && d.customerName.trim().toLowerCase() === inv.name.trim().toLowerCase()) return true;
+    return false;
   };
+  // A row made for one investment carries its own deal (see investmentRows below).
+  const getMatchingDeal = (inv: Investor): Deal | undefined =>
+    (inv as InvestmentRow).__deal || deals.find(d => dealMatchesInvestor(d, inv));
 
   // Only converted customers/investors belong in Investor 360
   const isConvertedInvestor = (inv: Investor): boolean => {
@@ -226,6 +231,18 @@ export const InvestorsPage: React.FC = () => {
     }
     return true;
   });
+
+  // ── One row per investment ────────────────────────────────────────────────
+  const dealTime = (d: Deal) => new Date(d.stageEnteredAt || d.createdAt || 0).getTime();
+  const investmentRows: InvestmentRow[] = filteredInvestors.flatMap((inv): InvestmentRow[] => {
+    const converted = deals
+      .filter(d => (d.stage === 'converted' || d.stage === 'won') && dealMatchesInvestor(d, inv))
+      .sort((a, b) => dealTime(a) - dealTime(b));
+    if (converted.length <= 1) return [inv];
+    return converted.map((d, i) => ({ ...inv, __deal: d, __rowKey: `${inv.id}-${d.id}`, __investmentNo: i + 1 }));
+  });
+  // The row is a copy with extra fields: open / edit / delete always use the real investor record.
+  const baseInvestor = (row: Investor): Investor => investors.find(i => i.id === row.id) || row;
 
   // ── Linked records for selected investor ──────────────────────────────────
   const investorCalls = allCalls.filter(
@@ -376,7 +393,16 @@ export const InvestorsPage: React.FC = () => {
       sortable: true,
       render: inv => (
         <div>
-          <div className="investor-name-cell">{inv.name}</div>
+          <div className="investor-name-cell">
+            {inv.name}
+            {(inv as InvestmentRow).__investmentNo ? (
+              <span
+                style={{ marginLeft: 8, fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: 'rgba(245,158,11,0.15)', color: '#b45309' }}
+              >
+                {(inv as InvestmentRow).__investmentNo === 1 ? 'First investment' : `Reinvestment ${(inv as InvestmentRow).__investmentNo! - 1}`}
+              </span>
+            ) : null}
+          </div>
           <div className="investor-meta-cell">
             {inv.phone} {inv.email && `• ${inv.email}`}
           </div>
@@ -388,7 +414,9 @@ export const InvestorsPage: React.FC = () => {
       header: 'Capital Capacity',
       sortable: true,
       render: inv => {
-        const cap = inv.investmentCapacity;
+        const rawCap = inv.investmentCapacity;
+        // A plain number (e.g. 100000000) is shown as its capacity band
+        const cap = rawCap && /^\d+(\.\d+)?$/.test(String(rawCap).trim()) ? (capacityForAmount(Number(rawCap)) || rawCap) : rawCap;
         const hasCap = cap && cap !== '—' && cap.trim() !== '' && cap.toLowerCase() !== 'not specified';
         return hasCap ? (
           <span className="investor-capacity-badge">{cap}</span>
@@ -456,18 +484,18 @@ export const InvestorsPage: React.FC = () => {
     {
       label: 'View Investor 360',
       icon: <ExternalLink size={14} style={{ marginRight: 6 }} />,
-      onClick: inv => setSelectedInvestor(inv),
+      onClick: inv => setSelectedInvestor(baseInvestor(inv)),
     },
     {
       label: 'Edit Investor',
       icon: <Edit2 size={14} color="var(--primary-600)" style={{ marginRight: 6 }} />,
-      onClick: inv => openEditModal(inv),
+      onClick: inv => openEditModal(baseInvestor(inv)),
       hidden: () => isGhlAdmin,
     },
     {
       label: 'Delete Investor',
       icon: <Trash2 size={14} color="#dc2626" style={{ marginRight: 6 }} />,
-      onClick: inv => handleDeleteInvestor(inv),
+      onClick: inv => handleDeleteInvestor(baseInvestor(inv)),
       hidden: () => isIrm || isGhlAdmin,
     },
   ];
@@ -548,10 +576,10 @@ export const InvestorsPage: React.FC = () => {
           {/* ── Data table ───────────────────────────────────────────────────── */}
           <DataTable
             columns={columns}
-            data={filteredInvestors}
-            keyExtractor={inv => inv.id}
+            data={investmentRows}
+            keyExtractor={inv => (inv as InvestmentRow).__rowKey || inv.id}
             rowActions={rowActions}
-            onRowClick={inv => setSelectedInvestor(inv)}
+            onRowClick={inv => setSelectedInvestor(baseInvestor(inv))}
             searchPlaceholder="Search investors by name, asset class, or capacity..."
             filtersNode={
               <FilterBar

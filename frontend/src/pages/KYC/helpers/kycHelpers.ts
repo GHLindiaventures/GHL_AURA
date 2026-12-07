@@ -3,6 +3,7 @@ import { normalizeLegacyKycStatus, getCustomerKycStatus, CustomerKycStatus } fro
 import { NomineeItem, validateKycStep, sanitizeDobString } from '../../../utils/kycValidators';
 import { EXTERNAL_VERIFICATION_LINKS } from '../../../constants/externalLinks';
 import type { KYCFormData, KycDoc } from '../KYCPage';
+import { capacityForAmount } from '../../../utils/investmentCapacity';
 
 /**
  * Check if a toast message indicates an error or failure
@@ -451,8 +452,19 @@ export const resolveCustomerKycStatus = (
     try { return localStorage.getItem(key); } catch { return null; }
   }} = options;
 
+  // A returning investor (reinvestment): the earlier approval predates this round, so it is not "Verified" again by itself.
+  const earlierRec = findBackendKyc(deal, dbKycs, tenantId);
+  const approvedBeforeThisRound = Boolean(
+    earlierRec &&
+    String(earlierRec.status || '').toLowerCase() === 'approved' &&
+    (earlierRec.verifiedAt || earlierRec.reviewedAt || earlierRec.updatedAt || earlierRec.submittedAt || earlierRec.createdAt) &&
+    (deal as any).stageEnteredAt &&
+    new Date(earlierRec.verifiedAt || earlierRec.reviewedAt || earlierRec.updatedAt || earlierRec.submittedAt || earlierRec.createdAt).getTime() <
+      new Date((deal as any).stageEnteredAt).getTime()
+  );
+
   // 1. IRM has explicitly set kycStatus on the deal
-  if (deal.kycStatus === 'Verified') return 'Verified';
+  if (deal.kycStatus === 'Verified' && !approvedBeforeThisRound) return 'Verified';
   if (deal.kycStatus === 'Wrong') return 'Needs Correction';
 
   // 1.5 Check if Assisted KYC was submitted for this deal locally
@@ -475,7 +487,7 @@ export const resolveCustomerKycStatus = (
 
   if (rec) {
     const recStatus = (rec.status || '').toLowerCase();
-    if (recStatus === 'approved') return 'Verified';
+    if (recStatus === 'approved') return approvedBeforeThisRound ? 'Previously Verified' : 'Verified';
     if (recStatus === 'reuploadrequested') return 'Needs Correction';
     if (recStatus === 'rejected') return 'Rejected';
 
@@ -547,7 +559,7 @@ export const getCustomerFilledCapacity = (
   const { matchingLead, matchingCustomer } = findMatchingLeadAndCustomer(deal, leads, customers);
 
   // Only use explicitly provided values — never fall back to deal.value
-  return (
+  const capacity = (
     matchingLead?.customFields?.investmentCapacity ||
     matchingLead?.customFields?.capacityRange ||
     matchingLead?.customFields?.investmentRange ||
@@ -556,6 +568,9 @@ export const getCustomerFilledCapacity = (
     (deal.investmentRange && deal.investmentRange.trim() ? deal.investmentRange : null) ||
     '—'
   );
+  // A plain number (an amount stored where a capacity band belongs) is shown as its band, e.g. 250000000 -> "₹25 Cr+"
+  const asNumber = /^d+(.d+)?$/.test(String(capacity).trim()) ? Number(capacity) : NaN;
+  return !isNaN(asNumber) ? (capacityForAmount(asNumber) || capacity) : capacity;
 };
 
 /**

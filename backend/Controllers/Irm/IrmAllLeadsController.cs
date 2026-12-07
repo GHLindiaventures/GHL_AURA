@@ -110,7 +110,15 @@ public class IrmAllLeadsController : ControllerBase
         var pendingFollowups = await _db.Followups
             .AsNoTracking()
             .Where(f => f.CompanyId == companyId && f.Status == FollowupStatus.Pending)
-            .Select(f => new { f.ContactId, f.ContactPhone, f.ScheduledAt })
+            .Select(f => new { f.ContactId, f.ContactPhone, f.ScheduledAt, f.Notes })
+            .ToListAsync(ct);
+
+        // Reinvestment enquiries that were given to this IRM (the latest one per phone number)
+        var reinvestmentRequests = await _db.ReinvestmentRequests
+            .AsNoTracking()
+            .Where(r => r.CompanyId == companyId && r.Status == "Assigned")
+            .OrderByDescending(r => r.LastEnquiryAt)
+            .Select(r => new { r.Phone, r.InvestmentAmount, r.Message, r.LastEnquiryAt })
             .ToListAsync(ct);
 
         var kycRecords = await _db.InvestorKycs
@@ -190,7 +198,10 @@ public class IrmAllLeadsController : ControllerBase
                 (matchedDeal != null && matchedDeal.CustomerId.HasValue && r.CustomerId.HasValue && r.CustomerId.Value == matchedDeal.CustomerId.Value) ||
                 (!string.IsNullOrWhiteSpace(phoneLast10) && GetLast10(r.ContactPhone) == phoneLast10));
 
-            var isOther = matchedOther != null || otherMatcher.IsInOther(l.Phone, matchedCustomer?.Id ?? matchedDeal?.CustomerId, l.Id, null);
+            // A lead whose own status was set to "Other" (e.g. a manual status update) counts as Other even before any call record exists.
+            var isOther = matchedOther != null
+                || l.Status.Equals("Other", StringComparison.OrdinalIgnoreCase)
+                || otherMatcher.IsInOther(l.Phone, matchedCustomer?.Id ?? matchedDeal?.CustomerId, l.Id, null);
 
             string currentStage = "My Leads";
             string stageDetails = "Active assigned lead";
@@ -336,10 +347,53 @@ public class IrmAllLeadsController : ControllerBase
             };
 
             items.Add(item);
+
+            // An open reinvestment follow-up of someone who is shown in another stage (Investor 360, KYC ...) gets its own row,
+            // so the reinvestment enquiry is not hidden behind the earlier investment.
+            var reinvFollowup = pendingFollowups
+                .Where(f => (f.Notes ?? string.Empty).StartsWith("[Reinvestment]", StringComparison.OrdinalIgnoreCase) &&
+                            ((f.ContactId != null && f.ContactId == l.Id.ToString()) ||
+                             (!string.IsNullOrWhiteSpace(phoneLast10) && GetLast10(f.ContactPhone) == phoneLast10)))
+                .OrderByDescending(f => f.ScheduledAt)
+                .FirstOrDefault();
+            if (reinvFollowup != null && item.CurrentStage != "Follow-up")
+            {
+                var req = reinvestmentRequests.FirstOrDefault(r => !string.IsNullOrWhiteSpace(phoneLast10) && GetLast10(r.Phone) == phoneLast10);
+                var enquiry = (reinvFollowup.Notes ?? string.Empty).Replace("[Reinvestment]", string.Empty, StringComparison.OrdinalIgnoreCase).Trim();
+                var reinvDetails = $"Reinvestment enquiry - follow-up scheduled for {reinvFollowup.ScheduledAt:MMM dd, yyyy}";
+                if (!string.IsNullOrWhiteSpace(req?.InvestmentAmount)) reinvDetails += $" - amount {req!.InvestmentAmount}";
+                if (!string.IsNullOrWhiteSpace(enquiry)) reinvDetails += $" - {enquiry}";
+                items.Add(new IrmAllLeadItemDto
+                {
+                    Id = item.Id,
+                    CompanyId = item.CompanyId,
+                    Name = item.Name,
+                    Phone = item.Phone,
+                    Email = item.Email,
+                    Location = item.Location,
+                    Source = item.Source,
+                    Status = item.Status,
+                    Priority = item.Priority,
+                    Notes = item.Notes,
+                    AssignedAgentId = item.AssignedAgentId,
+                    AssignedAgentName = item.AssignedAgentName,
+                    AssignedById = item.AssignedById,
+                    AssignedByName = item.AssignedByName,
+                    AssignedAt = req?.LastEnquiryAt ?? item.AssignedAt,
+                    CreatedAt = item.CreatedAt,
+                    UpdatedAt = item.UpdatedAt,
+                    CurrentStage = "Follow-up",
+                    StageDetails = reinvDetails,
+                    NextFollowupDate = reinvFollowup.ScheduledAt,
+                    InvestmentCapacity = item.InvestmentCapacity,
+                    PreferredAssetClass = item.PreferredAssetClass,
+                    IsReinvestment = true,
+                });
+            }
         }
 
-        // Summary counts
-        var total = items.Count;
+        // Summary counts (the extra reinvestment rows are not extra leads)
+        var total = items.Count(i => !i.IsReinvestment);
         var inMyLeads = items.Count(i => i.CurrentStage == "My Leads");
         var inFollowup = items.Count(i => i.CurrentStage == "Follow-up");
         var inKyc = items.Count(i => i.CurrentStage == "KYC");
