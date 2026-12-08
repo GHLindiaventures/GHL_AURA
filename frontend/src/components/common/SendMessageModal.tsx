@@ -76,6 +76,7 @@ export const SendMessageModal: React.FC<Props> = ({ isOpen, onClose, contact }) 
       title={`Message ${contact?.name ?? ''}`}
       subtitle={contact?.phone}
       maxWidth={560}
+      zIndex={1100}
       footer={
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>

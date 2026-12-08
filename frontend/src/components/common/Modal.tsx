@@ -16,6 +16,8 @@ interface ModalProps {
   closeOnBackdrop?: boolean;
   closeOnEscape?: boolean;
   hideCloseButton?: boolean;
+  /** Override the backdrop stacking order, e.g. to open above a Drawer (which also uses 1000). */
+  zIndex?: number;
 }
 
 const MODAL_SIZE_MAP: Record<string, number> = {
@@ -39,6 +41,7 @@ export const Modal: React.FC<ModalProps> = ({
   closeOnBackdrop = true,
   closeOnEscape = true,
   hideCloseButton = false,
+  zIndex,
 }) => {
   const resolvedMaxWidth = maxWidth ?? (size ? (MODAL_SIZE_MAP[size] ?? size) : 560);
   const [shake, setShake] = React.useState(false);
@@ -112,7 +115,7 @@ export const Modal: React.FC<ModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={handleBackdropClick}>
+    <div className="modal-backdrop" style={zIndex ? { zIndex } : undefined} onClick={handleBackdropClick}>
       <div
         ref={dialogRef}
         role="dialog"

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { toast } from '../../context/ToastContext';
 import {
   Kanban as KanbanIcon,
   Filter,
@@ -660,6 +661,13 @@ export const AdminKanbanBoard: React.FC<AdminKanbanBoardProps> = ({
     
     const card = cards.find(c => c.id === cardId);
     if (card) {
+      // A lead in Follow-ups cannot be dragged back to Leads — it would drop out of Pipeline and Follow-ups.
+      const inFollowUps = card.stageId === 'follow-ups' || card.stageId === 'irm-follow-up';
+      const toLeads = targetStageId === 'leads' || targetStageId === 'irm-leads';
+      if (inFollowUps && toLeads) {
+        toast.error('Follow-up leads cannot be moved back to Leads. Update the lead status instead.');
+        return;
+      }
       await performStageUpdate(card, targetStageId);
     }
   };

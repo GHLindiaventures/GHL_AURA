@@ -326,6 +326,7 @@ export const App: React.FC = () => {
   const [quickNotes, setQuickNotes] = useState('');
 
   // Consultation-specific state
+  const [quickInvestors, setQuickInvestors] = useState<Investor[]>([]);
   const [consInvestorId, setConsInvestorId] = useState('');
   const [consInvestorName, setConsInvestorName] = useState('');
   const [consInvestorPhone, setConsInvestorPhone] = useState('');
@@ -338,6 +339,17 @@ export const App: React.FC = () => {
     new Date(Date.now() + 86400000).toISOString().split('T')[0]
   );
   const [scheduledTime, setScheduledTime] = useState('11:00');
+
+  // Quick Create → Consultation: load investors from the API (the local cache is empty until the Investors page is visited).
+  useEffect(() => {
+    if (quickCreateType !== 'consultation') return;
+    let cancelled = false;
+    setQuickInvestors(storageService.getInvestors(tenant?.id) || []);
+    apiGetInvestors(tenant?.id)
+      .then(list => { if (!cancelled && list) setQuickInvestors(list); })
+      .catch(err => console.error('Failed to load investors for consultation', err));
+    return () => { cancelled = true; };
+  }, [quickCreateType, tenant?.id]);
 
   // Deal-specific state
   const [dealCustomerMode, setDealCustomerMode] = useState<'existing' | 'new'>('existing');
@@ -1149,7 +1161,7 @@ export const App: React.FC = () => {
               <>
                 {/* ── CONSULTATION: Full form matching Schedule Consultation ── */}
                 {(() => {
-                  const investors = storageService.getInvestors(tenant?.id);
+                  const investors = quickInvestors;
                   return (
                     <>
                       <div className="form-group">

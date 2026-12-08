@@ -1110,6 +1110,12 @@ public class LeadService : ILeadService
             customFields.Remove("assignedIrmId");
             customFields.Remove("assignedIrmName");
             customFields.Remove("assignedIrmAt");
+            // Explicit unassignment: stops MapToDtoEnriched from re-deriving the IRM from assignment history.
+            customFields["irmUnassigned"] = "true";
+        }
+        else if ((dto.AssignedIrmId.HasValue && dto.AssignedIrmId.Value > 0) || !string.IsNullOrWhiteSpace(dto.AssignedIrmName))
+        {
+            customFields.Remove("irmUnassigned");
         }
         if (dto.AdditionalCustomFields != null)
         {
@@ -1569,7 +1575,9 @@ public class LeadService : ILeadService
         }
 
         var irmHist = leadHists.LastOrDefault(h => h.ToAgent?.Role?.Code == "irm");
-        if (irmHist != null)
+        var irmExplicitlyUnassigned = dto.CustomFields.TryGetValue("irmUnassigned", out var irmUnassignedFlag)
+                                      && string.Equals(irmUnassignedFlag, "true", StringComparison.OrdinalIgnoreCase);
+        if (irmHist != null && !irmExplicitlyUnassigned)
         {
             if (dto.AssignedIrmId == null) dto.AssignedIrmId = irmHist.ToAgentId;
             if (string.IsNullOrWhiteSpace(dto.AssignedIrmName)) dto.AssignedIrmName = irmHist.ToAgent?.Name;
