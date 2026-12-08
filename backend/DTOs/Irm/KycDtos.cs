@@ -63,6 +63,8 @@ public class KycDto
     public DateTime? VerifiedAt { get; set; }
     public string? Remarks { get; set; }
     public string? FlaggedSections { get; set; }
+    /// <summary>Per-section marks saved by the verifier (pan/aadhaar/bank/demat/nominee/liveness -> status + reason).</summary>
+    public string? SectionVerifications { get; set; }
     public bool KycLinkSent { get; set; }
     public DateTime? KycLinkSentAt { get; set; }
     public DateTime? SubmittedAt { get; set; }
@@ -137,6 +139,7 @@ public class KycListDto
     public DateTime? VerifiedAt { get; set; }
     public string? Remarks { get; set; }
     public string? FlaggedSections { get; set; }
+    public string? SectionVerifications { get; set; }
     public bool KycLinkSent { get; set; }
     public DateTime? KycLinkSentAt { get; set; }
     public DateTime? SubmittedAt { get; set; }

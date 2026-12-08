@@ -34,6 +34,61 @@ public class IrmKycController : ControllerBase
         _logger = logger;
     }
 
+    /// <summary>
+    /// Compares the selfie / passport photo with the photo on the PAN and Aadhaar documents using a local Ollama vision model.
+    /// The result is a suggestion for the verifier; it never changes the KYC status.
+    /// </summary>
+    [HttpPost("{id:int}/face-match")]
+    public async Task<IActionResult> FaceMatch(int id, [FromServices] IFaceMatchService faceMatch, CancellationToken ct)
+    {
+        var role = (User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role") ?? "").ToLowerInvariant();
+        var isPlatformAdmin = role == "admin" || role == "ghl_admin" || role == "super_admin" || role == "company_admin";
+        var companyId = User.GetCompanyId(0);
+        if (companyId <= 0 && isPlatformAdmin) companyId = 1;
+        if (companyId <= 0)
+            return Unauthorized();
+
+        var kyc = await _kycService.GetByIdAsync(id, companyId, ct);
+        if (!kyc.Success || kyc.Data == null)
+            return NotFound(kyc);
+
+        if (!isPlatformAdmin && kyc.Data.IrmId != User.GetUserId())
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<FaceMatchResultDto>.FailureResult("Access denied: You can only check KYC records assigned to you."));
+
+        var result = await faceMatch.CompareAsync(kyc.Data.PhotoUrl, kyc.Data.PanDocumentUrl, kyc.Data.AadhaarDocumentUrl, ct);
+        return Ok(ApiResponse<FaceMatchResultDto>.SuccessResult(result));
+    }
+
+    /// <summary>
+    /// Reads an uploaded PAN / Aadhaar / bank document (image) with the local OCR engine, says what kind of document it is
+    /// and returns the details found, so the KYC form can be filled in automatically.
+    /// </summary>
+    [HttpPost("extract-document")]
+    [RequestSizeLimit(12 * 1024 * 1024)]
+    public async Task<IActionResult> ExtractDocument([FromForm] ExtractDocumentRequest req, [FromServices] IDocumentExtractionService extractor, CancellationToken ct)
+    {
+        var file = req.File;
+        var docType = req.DocType;
+        if (file == null || file.Length == 0)
+            return BadRequest(ApiResponse<DocumentExtractionResultDto>.FailureResult("No file was uploaded."));
+        var type = (docType ?? "").Trim().ToLowerInvariant();
+        if (type is not ("pan" or "aadhaar" or "bank"))
+            return BadRequest(ApiResponse<DocumentExtractionResultDto>.FailureResult("docType must be pan, aadhaar or bank."));
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        if (ext is not (".jpg" or ".jpeg" or ".png" or ".bmp" or ".webp"))
+            return Ok(ApiResponse<DocumentExtractionResultDto>.SuccessResult(new DocumentExtractionResultDto
+            {
+                Available = false,
+                Message = "Automatic reading works for photos (JPG / PNG). Please type the details in for PDFs.",
+            }));
+
+        using var ms = new MemoryStream();
+        await file.CopyToAsync(ms, ct);
+        var bytes = ms.ToArray();
+        var result = await Task.Run(() => extractor.Extract(bytes, type), ct);
+        return Ok(ApiResponse<DocumentExtractionResultDto>.SuccessResult(result));
+    }
+
     private async Task<bool> HasKycVerifyPermissionAsync(int userId, int companyId, CancellationToken ct)
     {
         if (User.Claims.Any(c => c.Type == "permission" && c.Value == "kyc.verify"))
@@ -718,7 +773,20 @@ public class IrmKycController : ControllerBase
         if (dto.Bank != null && !validStatuses.Contains(dto.Bank.Status))
             return BadRequest(ApiResponse<bool>.ErrorResponse("Invalid bank status."));
 
+        if (dto.Demat != null && !validStatuses.Contains(dto.Demat.Status))
+            return BadRequest(ApiResponse<bool>.ErrorResponse("Invalid demat status."));
+        if (dto.Nominee != null && !validStatuses.Contains(dto.Nominee.Status))
+            return BadRequest(ApiResponse<bool>.ErrorResponse("Invalid nominee status."));
+        if (dto.Liveness != null && !validStatuses.Contains(dto.Liveness.Status))
+            return BadRequest(ApiResponse<bool>.ErrorResponse("Invalid liveness status."));
+
         // Wrong sections require a non-empty reason
+        if (dto.Demat?.Status == "wrong" && string.IsNullOrWhiteSpace(dto.Demat.Reason))
+            return BadRequest(ApiResponse<bool>.ErrorResponse("Reason is required when marking demat as wrong."));
+        if (dto.Nominee?.Status == "wrong" && string.IsNullOrWhiteSpace(dto.Nominee.Reason))
+            return BadRequest(ApiResponse<bool>.ErrorResponse("Reason is required when marking nominee as wrong."));
+        if (dto.Liveness?.Status == "wrong" && string.IsNullOrWhiteSpace(dto.Liveness.Reason))
+            return BadRequest(ApiResponse<bool>.ErrorResponse("Reason is required when marking liveness as wrong."));
         if (dto.Aadhaar?.Status == "wrong" && string.IsNullOrWhiteSpace(dto.Aadhaar.Reason))
             return BadRequest(ApiResponse<bool>.ErrorResponse("Reason is required when marking aadhaar as wrong."));
         if (dto.Pan?.Status == "wrong" && string.IsNullOrWhiteSpace(dto.Pan.Reason))
@@ -742,7 +810,10 @@ public class IrmKycController : ControllerBase
             aadhaar = dto.Aadhaar != null ? new { dto.Aadhaar.Status, dto.Aadhaar.Reason, reviewedBy = actorEmail, reviewedAt = DateTime.UtcNow } : null,
             pan     = dto.Pan     != null ? new { dto.Pan.Status,     dto.Pan.Reason,     reviewedBy = actorEmail, reviewedAt = DateTime.UtcNow } : null,
             bank    = dto.Bank    != null ? new { dto.Bank.Status,    dto.Bank.Reason,    reviewedBy = actorEmail, reviewedAt = DateTime.UtcNow } : null,
-        });
+            demat    = dto.Demat    != null ? new { dto.Demat.Status,    dto.Demat.Reason,    reviewedBy = actorEmail, reviewedAt = DateTime.UtcNow } : null,
+            nominee  = dto.Nominee  != null ? new { dto.Nominee.Status,  dto.Nominee.Reason,  reviewedBy = actorEmail, reviewedAt = DateTime.UtcNow } : null,
+            liveness = dto.Liveness != null ? new { dto.Liveness.Status, dto.Liveness.Reason, reviewedBy = actorEmail, reviewedAt = DateTime.UtcNow } : null,
+        }, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
         kyc.UpdatedAt = DateTime.UtcNow;
 
         // Audit entry
@@ -932,4 +1003,10 @@ public class IrmKycController : ControllerBase
             updatedAt = kyc.UpdatedAt
         }, "KYC details updated successfully."));
     }
+}
+
+public class ExtractDocumentRequest
+{
+    public IFormFile? File { get; set; }
+    public string? DocType { get; set; }
 }

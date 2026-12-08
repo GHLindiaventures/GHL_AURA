@@ -122,6 +122,9 @@ public static class ServiceExtensions
         services.AddScoped<IIrmFollowupService, IrmFollowupService>();
         services.AddScoped<IIrmPipelineService, IrmPipelineService>();
         services.AddScoped<IKycService, KycService>();
+        // Face match: OpenCV YuNet + SFace on the CPU. One instance keeps the loaded models in memory.
+        services.AddSingleton<IFaceMatchService, FaceMatchService>();
+        services.AddSingleton<IDocumentExtractionService, DocumentExtractionService>();
         services.AddScoped<IOpportunityService, OpportunityService>();
         services.AddScoped<IIrmOtherService, IrmOtherService>();
         services.AddScoped<IWorkHandoverService, WorkHandoverService>();

@@ -44,4 +44,7 @@ public class SaveVerificationDraftDto
     public SectionVerificationDto? Aadhaar { get; set; }
     public SectionVerificationDto? Pan { get; set; }
     public SectionVerificationDto? Bank { get; set; }
+    public SectionVerificationDto? Demat { get; set; }
+    public SectionVerificationDto? Nominee { get; set; }
+    public SectionVerificationDto? Liveness { get; set; }
 }

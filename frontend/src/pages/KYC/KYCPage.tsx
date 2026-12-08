@@ -42,6 +42,7 @@ import { KycRowActionsMenu } from './components/KycRowActionsMenu';
 import { KycReviewDrawer } from './components/KycReviewDrawer';
 import { KycVerifyModal } from './components/KycVerifyModal';
 import { KycStageActionDropdown } from './components/KycStageActionDropdown';
+import { fetchLiveKycForDeal } from './helpers/fetchLiveKyc';
 import { ActionTip } from './components/ActionTip';
 import { PERMISSIONS } from '../../constants/permissions';
 import { Deal, DealActivity, DocumentItem, Lead, Customer } from '../../types';
@@ -350,6 +351,19 @@ const GhlIrmKycView: React.FC = () => {
   const [profileDossierTab, setProfileDossierTab] = useState<'all' | 'personal' | 'identity' | 'bank' | 'demat' | 'nominees'>('all');
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [verifyModalDeal, setVerifyModalDeal] = useState<Deal | null>(null);
+  // The verifier's saved marks for the opened profile, read straight from the KYC record.
+  const [profileSectionMarks, setProfileSectionMarks] = useState<any>(null);
+  useEffect(() => {
+    if (!selectedCustomerDeal || verifyModalDeal) return;
+    let cancelled = false;
+    void fetchLiveKycForDeal(selectedCustomerDeal).then(rec => {
+      if (!cancelled) setProfileSectionMarks(rec?.sectionVerifications ?? null);
+    });
+    return () => {
+      cancelled = true;
+      setProfileSectionMarks(null);
+    };
+  }, [selectedCustomerDeal?.id, verifyModalDeal]);
 
   // Dossier modal for table preview
   const [selectedDealForDetail, setSelectedDealForDetail] = useState<Deal | null>(null);
@@ -588,6 +602,50 @@ const GhlIrmKycView: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  /**
+   * Reads a just-uploaded PAN / Aadhaar / bank document on the server (local OCR), rejects it if it is the wrong kind of
+   * document, and otherwise fills the form fields that are still empty with what was read.
+   */
+  const readDocumentAndFill = async (
+    docType: 'pan' | 'aadhaar' | 'bank',
+    doc: KycDoc,
+    slot: 'panDoc' | 'aadhaarDoc' | 'bankProofDoc',
+  ) => {
+    const file = pendingDocFiles.get(doc);
+    if (!file) return;
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('docType', docType);
+      const res = await apiClient.fetchRaw('/irm/kyc/extract-document', { method: 'POST', body: fd }, 120000);
+      const json = await res.json().catch(() => null);
+      const data = json?.data;
+      if (!res.ok || !data) return;
+      if (data.available && !data.matches) {
+        // Wrong kind of document for this slot: take it back out so it cannot be submitted by mistake.
+        setFormData(prev => (prev[slot] === doc ? { ...prev, [slot]: null } : prev));
+        showToast(data.message || 'This is not the right document.');
+        return;
+      }
+      const fields: Record<string, string> = data.fields || {};
+      const keys = Object.keys(fields);
+      if (keys.length > 0) {
+        setFormData(prev => {
+          const next: any = { ...prev };
+          for (const k of keys) {
+            const cur = next[k];
+            // Gender and the name fields start with a default, so they are replaced; everything else only when empty.
+            if (!cur || k === 'gender') next[k] = fields[k];
+          }
+          return next;
+        });
+      }
+      if (data.message) showToast(data.message);
+    } catch {
+      // Reading the document is a convenience; failing silently leaves the form for manual entry.
+    }
+  };
+
   const _getDaysInStage = (deal: Deal) => getDealDaysInStage(deal);
   const formatCurrency = (val: number) => formatKycCurrency(val);
 
@@ -818,23 +876,29 @@ const GhlIrmKycView: React.FC = () => {
         throw new Error(`Please re-attach the ${category} document and try again.`);
       }
 
-      const { entityType, entityId } = resolveDocUploadEntityHelper(deal, customers, leads);
+      // The KYC record knows its real investor: use it first (the deal's customer id can be a lead id).
+      const linkedKyc = findBackendKyc(deal, dbKycs, tenant?.id);
+      const { entityType, entityId } = linkedKyc?.investorId
+        ? { entityType: 'investor', entityId: String(linkedKyc.investorId) }
+        : resolveDocUploadEntityHelper(deal, customers, leads);
 
-      const fd = new FormData();
-      fd.append('Name', file.name);
-      fd.append('Size', doc.size);
-      fd.append('Type', doc.type);
-      fd.append('Category', category);
-      fd.append('EntityType', entityType);
-      fd.append('EntityId', entityId);
-      fd.append('File', file);
-
-      // No Content-Type: the browser sets the multipart boundary. Longer timeout for uploads.
-      // No Content-Type: the browser sets the multipart boundary. Longer timeout for uploads.
-      const res = await apiClient.fetchRaw('/documents', {
-        method: 'POST',
-        body: fd,
-      }, 120000);
+      const send = (type: string, id: string) => {
+        const fd = new FormData();
+        fd.append('Name', file.name);
+        fd.append('Size', doc.size);
+        fd.append('Type', doc.type);
+        fd.append('Category', category);
+        fd.append('EntityType', type);
+        fd.append('EntityId', id);
+        fd.append('File', file);
+        // No Content-Type: the browser sets the multipart boundary. Longer timeout for uploads.
+        return apiClient.fetchRaw('/documents', { method: 'POST', body: fd }, 120000);
+      };
+      let res = await send(entityType, entityId);
+      // The deal's customer id can be a lead id, which is not an investor record: attach the document to the deal instead.
+      if (res.status === 403 && entityType !== 'deal' && /\d+$/.test(String(deal.id))) {
+        res = await send('deal', String(deal.id).match(/\d+$/)![0]);
+      }
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success || !json?.data?.fileUrl) {
         throw new Error(json?.message || `Failed to upload ${category} document.`);
@@ -1886,6 +1950,48 @@ const GhlIrmKycView: React.FC = () => {
         const deal = selectedCustomerDeal;
         const data = profileKycData || {};
         const completionPct = calculateProfileCompletion(profileKycData, deal);
+
+        // Sections the verifier marked wrong (saved on the server; a draft kept in this browser wins) -> highlighted below.
+        const okMarks: Record<string, boolean> = {};
+        const wrongMarks: Record<string, string> = (() => {
+          const out: Record<string, string> = {};
+          const readMarks = (raw: any) => {
+            if (!raw) return;
+            try {
+              const m = typeof raw === 'string' ? JSON.parse(raw) : raw;
+              for (const k of ['pan', 'aadhaar', 'bank', 'demat', 'nominee', 'liveness']) {
+                const st = String(m?.[k]?.status ?? m?.[k]?.Status ?? '').toLowerCase();
+                if (st === 'wrong') { out[k] = String(m[k].reason ?? m[k].Reason ?? ''); delete okMarks[k]; }
+                else if (st === 'verified') { delete out[k]; okMarks[k] = true; }
+              }
+            } catch { /* ignore a broken saved mark */ }
+          };
+          readMarks(findBackendKyc(deal, dbKycs, tenant?.id)?.sectionVerifications);
+          readMarks(profileSectionMarks);
+          try { readMarks(localStorage.getItem('nexus_kyc_verify_draft_' + deal.id)); } catch { /* ignore */ }
+          return out;
+        })();
+        const FIELD_SECTION: Record<string, string> = {
+          'PAN Number': 'pan', 'PAN Document': 'pan',
+          'Aadhaar Number': 'aadhaar', 'Permanent Address': 'aadhaar', 'Aadhaar Document': 'aadhaar',
+          'Bank Name': 'bank', 'Account No': 'bank', 'IFSC Code': 'bank', 'Account Type': 'bank', 'Bank Proof Document': 'bank',
+          'Demat Account Status': 'demat', 'Demat Account Number': 'demat', 'Depository': 'demat', 'DP ID': 'demat', 'Client ID': 'demat', 'Demat Statement Proof': 'demat',
+          'Nominee Name': 'nominee', 'Relationship': 'nominee', 'ID Proof / Guardian': 'nominee', 'Share Allocation': 'nominee',
+        };
+        const SECTION_TITLE: Record<string, string> = { pan: 'PAN', aadhaar: 'Aadhaar & Address', bank: 'Bank', demat: 'Demat', nominee: 'Nominee', liveness: 'Biometric selfie' };
+        const panelNotice = (keys: string[]) => {
+          const hit = keys.filter(k => wrongMarks[k] !== undefined);
+          if (hit.length === 0) return null;
+          return (
+            <div role="alert" style={{ margin: '0 0 8px', color: '#dc2626', fontSize: 12, fontWeight: 600 }}>
+              {hit.map(k => (
+                <div key={k}>⚠ {SECTION_TITLE[k]} needs correction: {wrongMarks[k].trim() || 'see verifier remarks'}</div>
+              ))}
+            </div>
+          );
+        };
+        const panelWrongStyle = (_keys: string[]): React.CSSProperties | undefined => undefined;
+        const okChipStyle: React.CSSProperties = { color: '#059669', borderColor: '#059669', background: 'rgba(5,150,105,0.12)', fontWeight: 700 };
         const status = getDynamicKycStatus(deal);
         const _isCompleted = status === 'completed';
         const _isContinue = status === 'continue';
@@ -1910,19 +2016,38 @@ const GhlIrmKycView: React.FC = () => {
           const hasVal = valStr && valStr !== '—' && valStr.toLowerCase() !== 'not provided' && valStr.toLowerCase() !== 'not specified';
           const isCopied = copiedField === label || (valStr && copiedField === valStr);
 
+          const wrongKey = FIELD_SECTION[label];
+          const isWrongField = wrongKey !== undefined && wrongMarks[wrongKey] !== undefined;
+          // Green only for a value that was really submitted and ticked; a skipped / empty section is never green.
+          const sectionHasData =
+            wrongKey === 'demat' ? Boolean(data.dematAccountNumber || data.dematDpId)
+            : wrongKey === 'nominee' ? Boolean(data.nominees?.[0]?.name)
+            : true;
+          const isOkField = wrongKey !== undefined && !isWrongField && okMarks[wrongKey] === true && sectionHasData && Boolean(value && String(value).trim());
+          const tone = isWrongField ? '#dc2626' : isOkField ? '#059669' : undefined;
           return (
-            <div className="kyc-glass-field">
-              <span className="kyc-glass-label">{label}</span>
+            <div className="kyc-glass-field" title={isWrongField ? `Needs correction: ${wrongMarks[wrongKey].trim() || 'see verifier remarks'}` : undefined}>
+              <span className="kyc-glass-label" style={isWrongField ? { color: '#dc2626' } : undefined}>{label}{isWrongField ? ' — WRONG' : ''}</span>
               {hasVal ? (
                 <div className="kyc-glass-val-container">
                   {options?.isDoc ? (
-                    <span className="kyc-glass-doc-chip" title={valStr}>
-                      <FileText size={13} className="kyc-glass-doc-icon" />
-                      <span className="kyc-glass-doc-name">{valStr}</span>
-                      <span className="kyc-glass-doc-status-pill">Uploaded</span>
-                    </span>
+                    (() => {
+                      // Uploaded document: green = verified, red = marked wrong, amber = not verified yet.
+                      const docTone = isWrongField
+                        ? { c: '#dc2626', bg: 'rgba(220,38,38,0.10)', b: 'rgba(220,38,38,0.55)', t: 'Wrong' }
+                        : wrongKey !== undefined && okMarks[wrongKey] === true
+                          ? { c: '#059669', bg: 'rgba(5,150,105,0.10)', b: 'rgba(5,150,105,0.55)', t: 'Verified' }
+                          : { c: '#b45309', bg: 'rgba(245,158,11,0.14)', b: 'rgba(245,158,11,0.6)', t: 'Not verified' };
+                      return (
+                        <span className="kyc-glass-doc-chip" title={valStr} style={{ color: docTone.c, background: docTone.bg, borderColor: docTone.b }}>
+                          <FileText size={13} className="kyc-glass-doc-icon" style={{ color: docTone.c }} />
+                          <span className="kyc-glass-doc-name" style={{ color: docTone.c }}>{valStr}</span>
+                          <span className="kyc-glass-doc-status-pill" style={{ background: docTone.c, color: '#fff' }}>{docTone.t}</span>
+                        </span>
+                      );
+                    })()
                   ) : (
-                    <span className={`kyc-glass-value ${options?.isMono ? 'font-mono' : ''}`}>
+                    <span className={`kyc-glass-value ${options?.isMono ? 'font-mono' : ''}`} style={tone ? { color: tone, fontWeight: 600 } : undefined}>
                       {valStr}
                     </span>
                   )}
@@ -2237,17 +2362,17 @@ const GhlIrmKycView: React.FC = () => {
                   </span>
                 </div>
                 <div className="kyc-glass-milestones">
-                  <span className={`kyc-glass-milestone-chip ${data.panNumber ? 'done' : ''}`}>
-                    PAN {data.panNumber ? '✓' : '—'}
+                  <span className={`kyc-glass-milestone-chip ${data.panNumber && wrongMarks.pan === undefined ? 'done' : ''}`} style={wrongMarks.pan !== undefined ? { color: '#dc2626', borderColor: '#dc2626', background: 'rgba(220,38,38,0.12)', fontWeight: 700 } : okMarks.pan ? okChipStyle : undefined}>
+                    PAN {wrongMarks.pan !== undefined ? '✗ Wrong' : data.panNumber ? '✓' : '—'}
                   </span>
-                  <span className={`kyc-glass-milestone-chip ${data.aadhaarNumber ? 'done' : ''}`}>
-                    Aadhaar {data.aadhaarNumber ? '✓' : '—'}
+                  <span className={`kyc-glass-milestone-chip ${data.aadhaarNumber && wrongMarks.aadhaar === undefined ? 'done' : ''}`} style={wrongMarks.aadhaar !== undefined ? { color: '#dc2626', borderColor: '#dc2626', background: 'rgba(220,38,38,0.12)', fontWeight: 700 } : okMarks.aadhaar ? okChipStyle : undefined}>
+                    Aadhaar {wrongMarks.aadhaar !== undefined ? '✗ Wrong' : data.aadhaarNumber ? '✓' : '—'}
                   </span>
-                  <span className={`kyc-glass-milestone-chip ${data.bankName ? 'done' : ''}`}>
-                    Bank {data.bankName ? '✓' : '—'}
+                  <span className={`kyc-glass-milestone-chip ${data.bankName && wrongMarks.bank === undefined ? 'done' : ''}`} style={wrongMarks.bank !== undefined ? { color: '#dc2626', borderColor: '#dc2626', background: 'rgba(220,38,38,0.12)', fontWeight: 700 } : okMarks.bank ? okChipStyle : undefined}>
+                    Bank {wrongMarks.bank !== undefined ? '✗ Wrong' : data.bankName ? '✓' : '—'}
                   </span>
-                  <span className={`kyc-glass-milestone-chip ${data.dematAccountNumber || data.hasNoDemat ? 'done' : ''}`}>
-                    Demat {data.dematAccountNumber || data.hasNoDemat ? '✓' : '—'}
+                  <span className={`kyc-glass-milestone-chip ${data.dematAccountNumber && wrongMarks.demat === undefined ? 'done' : ''}`} style={wrongMarks.demat !== undefined ? { color: '#dc2626', borderColor: '#dc2626', background: 'rgba(220,38,38,0.12)', fontWeight: 700 } : okMarks.demat ? okChipStyle : undefined}>
+                    Demat {wrongMarks.demat !== undefined ? '✗ Wrong' : data.dematAccountNumber ? '✓' : '—'}
                   </span>
                 </div>
               </div>
@@ -2322,7 +2447,7 @@ const GhlIrmKycView: React.FC = () => {
             <div className="kyc-glass-bento-grid">
               {/* 1. Personal Details */}
               {(profileDossierTab === 'all' || profileDossierTab === 'personal') && (
-                <div className="kyc-glass-panel kyc-panel-personal">
+                <div className="kyc-glass-panel kyc-panel-personal" style={panelWrongStyle(['pan'])}>
                   <div className="kyc-glass-panel-header">
                     <div className="kyc-glass-panel-title-box">
                       <div className="kyc-glass-icon-chip kyc-icon-personal">
@@ -2333,12 +2458,45 @@ const GhlIrmKycView: React.FC = () => {
                         <p className="kyc-glass-panel-desc">Investor demographics, capacity &amp; asset preferences</p>
                       </div>
                     </div>
-                    <span className="kyc-glass-badge">12 Fields</span>
+                    <span className="kyc-glass-badge">11 Fields</span>
                   </div>
                   <div className="kyc-glass-fields-matrix">
                     {renderField('Full Name', data.investorName || deal.customerName)}
                     {renderField('Email', data.email || deal.email, { copyable: true })}
                     {renderField('Phone', data.phone || deal.phone, { copyable: true, isMono: true })}
+                    {renderField('City', data.city || getResolvedLocation(deal))}
+                    {renderField('Date of Birth', data.dob)}
+                    {renderField('Occupation', data.occupation)}
+                    {renderField('Gender', data.gender)}
+                    {renderField('Investor Type', data.investorType)}
+                    {renderField('Resident Type', data.residentType)}
+                    {renderField('Investment Capacity', getCustomerFilledCapacity(deal))}
+                    {renderField('Investment Amount', getCustomerInvestmentAmount(deal))}
+                    {renderField('Preferred Asset Class', getIrmPreferredAssetClass(deal))}
+                    {renderField('Investment Horizon', getIrmInvestmentHorizon(deal))}
+                  </div>
+                </div>
+              )}
+
+              {/* 2. Address & Identity */}
+              {(profileDossierTab === 'all' || profileDossierTab === 'identity') && (
+                <div className="kyc-glass-panel kyc-panel-identity" style={panelWrongStyle(['aadhaar', 'pan', 'liveness'])}>
+                  <div className="kyc-glass-panel-header">
+                    <div className="kyc-glass-panel-title-box">
+                      <div className="kyc-glass-icon-chip kyc-icon-identity">
+                        <ShieldCheck size={16} />
+                      </div>
+                      <div>
+                        <h3 className="kyc-glass-panel-title">Address &amp; Identity</h3>
+                        <p className="kyc-glass-panel-desc">Statutory Aadhaar, PAN documents &amp; residence</p>
+                      </div>
+                    </div>
+                    <span className="kyc-glass-badge">10 Fields</span>
+                  </div>
+                  {panelNotice(['pan', 'aadhaar', 'liveness'])}
+                  <div className="kyc-glass-fields-matrix">
+                    {renderField('Name on Document', data.nameAsPerPan || data.investorName || deal.customerName)}
+                    {renderField("Father's Name", data.fatherName)}
                     {renderField('PAN Number', data.panNumber, {
                       copyable: true,
                       isMono: true,
@@ -2357,38 +2515,7 @@ const GhlIrmKycView: React.FC = () => {
                         </button>
                       ),
                     })}
-                    {renderField('City', data.city || getResolvedLocation(deal))}
-                    {renderField('Date of Birth', data.dob)}
-                    {renderField('Occupation', data.occupation)}
-                    {renderField('Gender', data.gender)}
-                    {renderField('Investor Type', data.investorType)}
-                    {renderField('Resident Type', data.residentType)}
-                    {renderField('Investment Capacity', getCustomerFilledCapacity(deal))}
-                    {renderField('Investment Amount', getCustomerInvestmentAmount(deal))}
-                    {renderField('Preferred Asset Class', getIrmPreferredAssetClass(deal))}
-                    {renderField('Investment Horizon', getIrmInvestmentHorizon(deal))}
-                  </div>
-                </div>
-              )}
-
-              {/* 2. Address & Identity */}
-              {(profileDossierTab === 'all' || profileDossierTab === 'identity') && (
-                <div className="kyc-glass-panel kyc-panel-identity">
-                  <div className="kyc-glass-panel-header">
-                    <div className="kyc-glass-panel-title-box">
-                      <div className="kyc-glass-icon-chip kyc-icon-identity">
-                        <ShieldCheck size={16} />
-                      </div>
-                      <div>
-                        <h3 className="kyc-glass-panel-title">Address &amp; Identity</h3>
-                        <p className="kyc-glass-panel-desc">Statutory Aadhaar, PAN documents &amp; residence</p>
-                      </div>
-                    </div>
-                    <span className="kyc-glass-badge">11 Fields</span>
-                  </div>
-                  <div className="kyc-glass-fields-matrix">
-                    {renderField('Name on Document', data.nameAsPerPan || data.investorName || deal.customerName)}
-                    {renderField("Father's Name", data.fatherName)}
+                    {renderField('PAN Document', data.panDoc?.name, { isDoc: true })}
                     {renderField('Aadhaar Number', data.aadhaarNumber, {
                       copyable: true,
                       isMono: true,
@@ -2407,21 +2534,19 @@ const GhlIrmKycView: React.FC = () => {
                         </button>
                       ),
                     })}
+                    {renderField('Aadhaar Document', data.aadhaarDoc?.name, { isDoc: true })}
                     {renderField('Permanent Address', data.address)}
-                    {renderField('Courier Address', data.courierAddress || data.address)}
-                    {renderField('City', data.city || getResolvedLocation(deal))}
+                    {data.courierAddress && data.courierAddress !== data.address && renderField('Courier Address', data.courierAddress)}
                     {renderField('State', data.state)}
                     {renderField('Pincode', data.pincode, { isMono: true })}
                     {renderField('Country', data.country || 'India')}
-                    {renderField('Aadhaar Document', data.aadhaarDoc?.name, { isDoc: true })}
-                    {renderField('PAN Document', data.panDoc?.name, { isDoc: true })}
                   </div>
                 </div>
               )}
 
               {/* 3. Bank Details */}
               {(profileDossierTab === 'all' || profileDossierTab === 'bank') && (
-                <div className="kyc-glass-panel kyc-panel-bank">
+                <div className="kyc-glass-panel kyc-panel-bank" style={panelWrongStyle(['bank'])}>
                   <div className="kyc-glass-panel-header">
                     <div className="kyc-glass-panel-title-box">
                       <div className="kyc-glass-icon-chip kyc-icon-bank">
@@ -2434,6 +2559,7 @@ const GhlIrmKycView: React.FC = () => {
                     </div>
                     <span className="kyc-glass-badge">5 Fields</span>
                   </div>
+                  {panelNotice(['bank'])}
                   <div className="kyc-glass-fields-matrix">
                     {renderField('Bank Name', data.bankName)}
                     {renderField('Account No', data.accountNumber, { copyable: true, isMono: true })}
@@ -2446,7 +2572,7 @@ const GhlIrmKycView: React.FC = () => {
 
               {/* 4. Demat Details */}
               {(profileDossierTab === 'all' || profileDossierTab === 'demat') && (
-                <div className="kyc-glass-panel kyc-panel-demat">
+                <div className="kyc-glass-panel kyc-panel-demat" style={panelWrongStyle(['demat'])}>
                   <div className="kyc-glass-panel-header">
                     <div className="kyc-glass-panel-title-box">
                       <div className="kyc-glass-icon-chip kyc-icon-demat">
@@ -2459,8 +2585,9 @@ const GhlIrmKycView: React.FC = () => {
                     </div>
                     <span className="kyc-glass-badge">6 Fields</span>
                   </div>
+                  {panelNotice(['demat'])}
                   <div className="kyc-glass-fields-matrix">
-                    {renderField('Demat Account Status', data.hasNoDemat ? 'No Demat Account' : (data.dematAccountNumber || data.dematDepository || data.dematDpId ? 'Active Demat' : null))}
+                    {renderField('Demat Account Status', (data.dematAccountNumber || data.dematDpId ? 'Active Demat' : null))}
                     {renderField('Demat Account Number', data.dematAccountNumber, { copyable: true, isMono: true })}
                     {renderField('Depository', data.dematDepository)}
                     {renderField('DP ID', data.dematDpId, { copyable: true, isMono: true })}
@@ -2472,7 +2599,7 @@ const GhlIrmKycView: React.FC = () => {
 
               {/* 5. Nominee Details */}
               {(profileDossierTab === 'all' || profileDossierTab === 'nominees') && (
-                <div className="kyc-glass-panel kyc-panel-nominees">
+                <div className="kyc-glass-panel kyc-panel-nominees" style={panelWrongStyle(['nominee'])}>
                   <div className="kyc-glass-panel-header">
                     <div className="kyc-glass-panel-title-box">
                       <div className="kyc-glass-icon-chip kyc-icon-nominee">
@@ -2485,6 +2612,7 @@ const GhlIrmKycView: React.FC = () => {
                     </div>
                     <span className="kyc-glass-badge">6 Fields</span>
                   </div>
+                  {panelNotice(['nominee'])}
                   <div className="kyc-glass-fields-matrix">
                     {renderField('Nominee Name', data.nominees?.[0]?.name)}
                     {renderField('Relationship', data.nominees?.[0]?.relationship)}
@@ -3172,6 +3300,7 @@ const GhlIrmKycView: React.FC = () => {
                         if (formErrors.aadhaarDoc) {
                           setFormErrors(prev => { const c = { ...prev }; delete c.aadhaarDoc; return c; });
                         }
+                        void readDocumentAndFill('aadhaar', doc, 'aadhaarDoc');
                       }}
                       onRemove={() => setFormData({ ...formData, aadhaarDoc: null })}
                     />
@@ -3186,6 +3315,7 @@ const GhlIrmKycView: React.FC = () => {
                         if (formErrors.panDoc) {
                           setFormErrors(prev => { const c = { ...prev }; delete c.panDoc; return c; });
                         }
+                        void readDocumentAndFill('pan', doc, 'panDoc');
                       }}
                       onRemove={() => setFormData({ ...formData, panDoc: null })}
                     />
@@ -3360,6 +3490,7 @@ const GhlIrmKycView: React.FC = () => {
                       if (formErrors.bankProofDoc) {
                         setFormErrors(prev => { const c = { ...prev }; delete c.bankProofDoc; return c; });
                       }
+                      void readDocumentAndFill('bank', doc, 'bankProofDoc');
                     }}
                     onRemove={() => setFormData({ ...formData, bankProofDoc: null })}
                   />
@@ -3985,6 +4116,8 @@ const GhlIrmKycView: React.FC = () => {
           }
           onSaveVerification={async (status, comment, flaggedSections, checklist) => {
             await handleStatusChange(verifyModalDeal, status, comment, flaggedSections, checklist);
+            // Reload the KYC records so the saved marks (wrong / correct) are the ones shown on the profile.
+            await refreshDbKycs();
           }}
           onShowToast={showToast}
         />

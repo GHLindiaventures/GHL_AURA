@@ -296,7 +296,7 @@ export const calculateProfileCompletion = (
     data.ifscCode,
     data.nominees?.[0]?.name,
     data.nominees?.[0]?.relationship,
-    data.hasNoDemat || data.dematAccountNumber || data.dematDpId,
+    data.dematAccountNumber || data.dematDpId,
   ];
   const filled = fields.filter(f => Boolean(f && String(f).trim() && f !== 'Not provided')).length;
   const pct = Math.round((filled / fields.length) * 100);

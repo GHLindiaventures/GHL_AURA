@@ -319,7 +319,7 @@ function DematDetails({
   onViewDoc: (doc: { name: string; url?: string }) => void;
 }) {
   const doc = data.dematDoc?.url ? data.dematDoc : data.dematDocumentUrl ? { name: 'Client Master Report (CMR)', url: data.dematDocumentUrl } : null;
-  const isWaived = Boolean(data.hasNoDemat);
+  const isWaived = false; // a skipped demat is shown as Not provided, never as a waiver
 
   if (isWaived) {
     return (
@@ -361,7 +361,7 @@ function NomineeDetails({ data }: { data: Record<string, any> }) {
     return (
       <div className="kvm-detail-block">
         <div style={{ color: 'var(--text-secondary)', fontSize: 13, padding: '4px 0' }}>
-          No nominees declared. Investor opted out of nominee registration.
+          No nominee provided (skipped).
         </div>
       </div>
     );
@@ -387,12 +387,85 @@ function NomineeDetails({ data }: { data: Record<string, any> }) {
   );
 }
 
+interface FaceCompareItem {
+  against: string;
+  verdict: 'match' | 'mismatch' | 'uncertain' | 'skipped';
+  confidence: number;
+  reason: string;
+}
+
+/** Compares the selfie with the PAN / Aadhaar photo using the local Ollama vision model (an AI suggestion, never automatic approval). */
+function FaceMatchPanel({ kycId }: { kycId?: number | string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{ available: boolean; model: string; message: string; comparisons: FaceCompareItem[] } | null>(null);
+
+  const run = async () => {
+    if (!kycId || !/^\d+$/.test(String(kycId))) {
+      setError('This KYC has no saved record yet, so the faces cannot be compared.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const res = await apiClient.fetchRaw(`/irm/kyc/${kycId}/face-match`, { method: 'POST' }, 300000);
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) throw new Error(json?.message || `Face match failed (HTTP ${res.status}).`);
+      setResult(json.data);
+    } catch (e: any) {
+      setError(e?.message || 'Face match failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const tone = (v: string) =>
+    v === 'match' ? { c: '#059669', t: 'Face matches' }
+    : v === 'mismatch' ? { c: '#dc2626', t: 'Face does NOT match' }
+    : v === 'skipped' ? { c: '#64748b', t: 'Not compared' }
+    : { c: '#b45309', t: 'Not sure' };
+
+  return (
+    <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed var(--border-color, #e2e8f0)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={run} disabled={busy} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <Camera size={13} /> {busy ? 'Comparing faces…' : 'Compare faces (AI)'}
+        </button>
+        <span style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
+          Compares the selfie / passport photo with the PAN and Aadhaar photos. It is only a suggestion: check the photos yourself.
+        </span>
+      </div>
+      {error && <div style={{ marginTop: 8, color: '#dc2626', fontSize: 12, fontWeight: 600 }}>{error}</div>}
+      {result && (
+        <div style={{ marginTop: 8, display: 'grid', gap: 6 }}>
+          {result.message && <div style={{ color: '#b45309', fontSize: 12, fontWeight: 600 }}>{result.message}</div>}
+          {result.comparisons.map(c => {
+            const t = tone(c.verdict);
+            return (
+              <div key={c.against} style={{ fontSize: 12.5 }}>
+                <strong style={{ color: t.c }}>
+                  {c.against}: {t.t}
+                </strong>
+                <span style={{ color: 'var(--text-secondary, #64748b)' }}> — {c.reason}</span>
+              </div>
+            );
+          })}
+          {result.available && <div style={{ fontSize: 11, color: 'var(--text-secondary, #94a3b8)' }}>Checked by the local model {result.model}.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function LivenessDetails({
   data,
   onViewDoc,
+  kycId,
 }: {
   data: Record<string, any>;
   onViewDoc: (doc: { name: string; url?: string }) => void;
+  kycId?: number | string;
 }) {
   const photoUrl = data.photoUrl;
 
@@ -448,6 +521,7 @@ function LivenessDetails({
           />
         </div>
       </div>
+      <FaceMatchPanel kycId={kycId} />
     </div>
   );
 }
@@ -620,6 +694,41 @@ export const KycVerifyModal: React.FC<KycVerifyModalProps> = ({
     }
   }, [isOpen, deal.id]);
 
+  // Marks saved on the server (so a flagged section is still highlighted on another browser / after a reject).
+  // A draft kept in this browser takes precedence; otherwise the server marks are shown.
+  useEffect(() => {
+    if (!isOpen || !liveKycData?.sectionVerifications) return;
+    let saved: Record<string, any> | null = null;
+    try {
+      saved = typeof liveKycData.sectionVerifications === 'string'
+        ? JSON.parse(liveKycData.sectionVerifications)
+        : liveKycData.sectionVerifications;
+    } catch {
+      saved = null;
+    }
+    if (!saved) return;
+    setSections(prev => {
+      const next = { ...prev };
+      let changed = false;
+      for (const k of SECTION_KEYS) {
+        const m = saved![k];
+        const st = String(m?.status ?? m?.Status ?? '').toLowerCase();
+        if (prev[k].status !== 'unchecked' || (st !== 'verified' && st !== 'wrong')) continue;
+        next[k] = {
+          ...prev[k],
+          status: st as SectionStatus,
+          reason: String(m?.reason ?? m?.Reason ?? ''),
+          expanded: st === 'wrong',
+          viewedOnce: true,
+          reviewedBy: m?.reviewedBy,
+          reviewedAt: m?.reviewedAt,
+        };
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [isOpen, liveKycData]);
+
   useEffect(() => {
     if (isOpen) {
       setEditValues({
@@ -739,14 +848,20 @@ export const KycVerifyModal: React.FC<KycVerifyModalProps> = ({
         }),
       });
       if (!res.ok) {
-        console.warn('[KycVerifyModal] draft patch returned status', res.status);
+        const j = await res.json().catch(() => null);
+        throw new Error(j?.message || `The server did not save the marks (HTTP ${res.status}).`);
       }
-    } catch (err) {
-      console.warn('[KycVerifyModal] draft patch network error:', err);
+    } catch (err: any) {
+      console.warn('[KycVerifyModal] draft patch failed:', err);
+      throw err;
     }
   }, [sections, deal.id, resolvedKycId]);
 
   const handleSaveDraft = async () => {
+    if (wrongReasonMissing) {
+      onShowToast('Write what is wrong in each flagged section before saving the draft.');
+      return;
+    }
     setDraftSaving(true);
     try {
       await patchDraft();
@@ -1221,6 +1336,28 @@ export const KycVerifyModal: React.FC<KycVerifyModalProps> = ({
             )}
           </div>
 
+          {!s.expanded && crossActive && (
+            <div
+              role="alert"
+              style={{
+                margin: '6px 0 2px',
+                padding: '6px 10px',
+                borderRadius: 6,
+                border: '1px solid rgba(220,38,38,0.45)',
+                background: 'rgba(220,38,38,0.08)',
+                color: '#dc2626',
+                fontSize: 12,
+                fontWeight: 600,
+                display: 'flex',
+                gap: 6,
+                alignItems: 'flex-start',
+              }}
+            >
+              <AlertCircle size={13} style={{ marginTop: 2, flexShrink: 0 }} />
+              <span>Needs correction: {s.reason.trim() || 'reason not written yet'}</span>
+            </div>
+          )}
+
           {!s.expanded && (
             <div className="kvm-preview">
               {key === 'pan' && (mergedData.panNumber || '—')}
@@ -1230,11 +1367,11 @@ export const KycVerifyModal: React.FC<KycVerifyModalProps> = ({
                   ' · ' +
                   (maskAccount(mergedData.accountNumber) || '—'))}
               {key === 'demat' &&
-                (mergedData.hasNoDemat ? 'Waived (No Demat Account) — Valid Exemption' : (mergedData.dpId || 'CDSL/NSDL') + ' · ' + (mergedData.dematClientId || '—'))}
+                (!mergedData.dematAccountNumber && !mergedData.dpId && !mergedData.dematClientId ? 'Not provided (skipped)' : (mergedData.dpId || 'CDSL/NSDL') + ' · ' + (mergedData.dematClientId || '—'))}
               {key === 'nominee' &&
                 (Array.isArray(mergedData.nominees) && mergedData.nominees.length > 0
                   ? `${mergedData.nominees[0]?.name || 'Nominee declared'} (${mergedData.nominees.length} nominee)`
-                  : 'No Nominee Declared (Opted Out) — Valid Exemption')}
+                  : 'Not provided (skipped)')}
               {key === 'liveness' &&
                 (mergedData.photoUrl
                   ? 'Biometric Selfie Uploaded'
@@ -1251,7 +1388,7 @@ export const KycVerifyModal: React.FC<KycVerifyModalProps> = ({
               {key === 'bank' && <BankDetails data={mergedData} onViewDoc={handleViewDoc} />}
               {key === 'demat' && <DematDetails data={mergedData} onViewDoc={handleViewDoc} />}
               {key === 'nominee' && <NomineeDetails data={mergedData} />}
-              {key === 'liveness' && <LivenessDetails data={mergedData} onViewDoc={handleViewDoc} />}
+              {key === 'liveness' && <LivenessDetails data={mergedData} onViewDoc={handleViewDoc} kycId={resolvedKycId} />}
 
               {/* Editable form when editing is toggled or marked wrong */}
               {editingSections[key] && key !== 'liveness' && renderSectionEditForm(key)}
